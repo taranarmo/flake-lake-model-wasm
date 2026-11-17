@@ -96,6 +96,32 @@ describe('app.js UI & limnological formatting helpers', () => {
       assert.ok(ticks[i] >= ticks[i - 1]);
     }
   });
+
+  it('getIceAxisScale dynamically computes round secondary axis ticks for ice thickness', () => {
+    // Default when ice-free
+    const zeroIce = appApi.getIceAxisScale(0);
+    assert.equal(zeroIce.maxM, 0.5);
+    assert.deepEqual([...zeroIce.ticksCm], [0, 25, 50]);
+
+    const nullIce = appApi.getIceAxisScale(null);
+    assert.equal(nullIce.maxM, 0.5);
+    assert.deepEqual([...nullIce.ticksCm], [0, 25, 50]);
+
+    // Thin ice (< 20 cm)
+    const thin = appApi.getIceAxisScale(0.12);
+    assert.equal(thin.maxM, 0.2);
+    assert.deepEqual([...thin.ticksCm], [0, 10, 20]);
+
+    // Moderate ice (20 - 40 cm)
+    const mod = appApi.getIceAxisScale(0.35);
+    assert.equal(mod.maxM, 0.4);
+    assert.deepEqual([...mod.ticksCm], [0, 20, 40]);
+
+    // Deep winter / polar ice (> 1 m)
+    const polar = appApi.getIceAxisScale(1.4);
+    assert.equal(polar.maxM, 1.5);
+    assert.deepEqual([...polar.ticksCm], [0, 75, 150]);
+  });
 });
 
 describe('app.js planetary harmonic climatology helpers', () => {

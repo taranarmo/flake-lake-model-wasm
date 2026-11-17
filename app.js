@@ -3210,6 +3210,25 @@
     return 200;
   }
 
+  /**
+   * Determine scale ceiling and tick values for the secondary ice thickness axis.
+   * Keeps ticks round, legible, and formatted in centimeters.
+   */
+  function getIceAxisScale(maxIceM) {
+    let maxM = 0.5; // default 50cm scale if no ice
+    if (maxIceM != null && maxIceM > 0.001) {
+      if (maxIceM <= 0.20) maxM = 0.20;
+      else if (maxIceM <= 0.40) maxM = 0.40;
+      else if (maxIceM <= 0.60) maxM = 0.60;
+      else if (maxIceM <= 1.00) maxM = 1.00;
+      else if (maxIceM <= 1.50) maxM = 1.50;
+      else if (maxIceM <= 2.00) maxM = 2.00;
+      else maxM = Math.ceil(maxIceM * 2) / 2;
+    }
+    const ticksCm = [0, Math.round((maxM / 2) * 100), Math.round(maxM * 100)];
+    return { maxM, ticksCm };
+  }
+
   function updateLakeDepth(depth, updateInput = true, updateSlider = true) {
     const d = Math.max(0.5, Math.min(2500, depth));
     state.lakeDepth = d;
@@ -3637,7 +3656,7 @@
     const history = state.history;
 
     const padLeft = 45;
-    const padRight = 50;
+    const padRight = 85;
     const padTop = 20;
     const padBottom = 30;
     const chartW = width - padLeft - padRight;
@@ -3656,22 +3675,32 @@
 
     let minT = 0;
     let maxT = 25;
+    let maxHistoryIce = 0;
     history.forEach(h => {
       minT = Math.min(minT, h.Tsfc, h.TwML, h.Tbot, h.Tair);
       maxT = Math.max(maxT, h.Tsfc, h.TwML, h.Tbot, h.Tair);
+      if (h.hice && h.hice > maxHistoryIce) maxHistoryIce = h.hice;
     });
     minT = Math.floor(minT - 2);
     maxT = Math.ceil(maxT + 2);
 
     const maxDepth = engine.lakeDepth;
+    const iceScale = getIceAxisScale(maxHistoryIce);
+
     const xPos = (idx) => padLeft + (idx / (history.length - 1)) * chartW;
     const yTemp = (t) => padTop + chartH - ((t - minT) / (maxT - minT)) * chartH;
     const yDepth = (d) => padTop + (d / maxDepth) * chartH;
+    const yIce = (iceH) => {
+      if (!iceH || iceH <= 0.001) return 0;
+      return Math.min(chartH, Math.max(2, (iceH / iceScale.maxM) * chartH));
+    };
 
     ctxHistory.lineWidth = 1;
-    ctxHistory.font = '10px ' + getComputedStyle(document.body).getPropertyValue('--font-mono');
+    const monoFont = getComputedStyle(document.body).getPropertyValue('--font-mono') || 'monospace';
+    ctxHistory.font = '10px ' + monoFont;
     ctxHistory.textAlign = 'right';
 
+    // Left Axis: Temperature (°C)
     const tStep = (maxT - minT) <= 20 ? 5 : 10;
     for (let t = Math.ceil(minT / tStep) * tStep; t <= maxT; t += tStep) {
       const y = yTemp(t);
@@ -3685,11 +3714,61 @@
       ctxHistory.fillText(`${t}°C`, padLeft - 6, y + 3);
     }
 
+    // Axis column titles
+    ctxHistory.font = '9px ' + monoFont;
+    ctxHistory.fillStyle = '#9ca3af';
+    ctxHistory.textAlign = 'right';
+    ctxHistory.fillText('Temp', padLeft - 6, padTop - 6);
+
+    const xRight = padLeft + chartW;
+    const xIceAxis = xRight + 38;
+
+    // Right Axis 1: Mixed Layer Depth h_ML (meters, purple)
     ctxHistory.textAlign = 'left';
+    ctxHistory.fillStyle = '#c084fc';
+    ctxHistory.fillText('h_ML', xRight + 4, padTop - 6);
+
+    ctxHistory.font = '10px ' + monoFont;
     ctxHistory.fillStyle = '#a855f7';
-    ctxHistory.fillText('0m', padLeft + chartW + 6, padTop + 4);
-    ctxHistory.fillText(`${(maxDepth / 2).toFixed(0)}m`, padLeft + chartW + 6, padTop + chartH / 2);
-    ctxHistory.fillText(`${maxDepth.toFixed(0)}m`, padLeft + chartW + 6, padTop + chartH);
+    // Tick marks on right edge of chart
+    ctxHistory.strokeStyle = 'rgba(192, 132, 252, 0.4)';
+    ctxHistory.beginPath();
+    ctxHistory.moveTo(xRight, padTop);
+    ctxHistory.lineTo(xRight + 3, padTop);
+    ctxHistory.moveTo(xRight, padTop + chartH / 2);
+    ctxHistory.lineTo(xRight + 3, padTop + chartH / 2);
+    ctxHistory.moveTo(xRight, padTop + chartH);
+    ctxHistory.lineTo(xRight + 3, padTop + chartH);
+    ctxHistory.stroke();
+
+    ctxHistory.fillText('0m', xRight + 5, padTop + 4);
+    ctxHistory.fillText(`${(maxDepth / 2).toFixed(0)}m`, xRight + 5, padTop + chartH / 2 + 3);
+    ctxHistory.fillText(`${maxDepth.toFixed(0)}m`, xRight + 5, padTop + chartH);
+
+    // Right Axis 2: Ice Thickness h_ice (centimeters, cyan)
+    ctxHistory.font = '9px ' + monoFont;
+    ctxHistory.fillStyle = maxHistoryIce > 0.001 ? '#67e8f9' : 'rgba(103, 232, 249, 0.6)';
+    ctxHistory.fillText('Ice', xIceAxis + 4, padTop - 6);
+
+    ctxHistory.font = '10px ' + monoFont;
+    ctxHistory.fillStyle = maxHistoryIce > 0.001 ? '#22d3ee' : 'rgba(103, 232, 249, 0.5)';
+
+    // Vertical line & tick marks for secondary ice axis
+    ctxHistory.strokeStyle = maxHistoryIce > 0.001 ? 'rgba(103, 232, 249, 0.45)' : 'rgba(103, 232, 249, 0.2)';
+    ctxHistory.beginPath();
+    ctxHistory.moveTo(xIceAxis, padTop);
+    ctxHistory.lineTo(xIceAxis, padTop + chartH);
+    ctxHistory.moveTo(xIceAxis, padTop);
+    ctxHistory.lineTo(xIceAxis + 3, padTop);
+    ctxHistory.moveTo(xIceAxis, padTop + chartH / 2);
+    ctxHistory.lineTo(xIceAxis + 3, padTop + chartH / 2);
+    ctxHistory.moveTo(xIceAxis, padTop + chartH);
+    ctxHistory.lineTo(xIceAxis + 3, padTop + chartH);
+    ctxHistory.stroke();
+
+    ctxHistory.fillText(`${iceScale.ticksCm[0]}cm`, xIceAxis + 5, padTop + 4);
+    ctxHistory.fillText(`${iceScale.ticksCm[1]}cm`, xIceAxis + 5, padTop + chartH / 2 + 3);
+    ctxHistory.fillText(`${iceScale.ticksCm[2]}cm`, xIceAxis + 5, padTop + chartH);
 
     // Time axis ticks and labels dynamically generated from dataset chronology
     ctxHistory.textAlign = 'center';
@@ -3920,9 +3999,8 @@
       let icePx = 0;
       if (iceH > 0.001) {
         hasIce = true;
-        // Physical ice thickness scaled against lake depth (maxDepth) on right Y-axis.
-        // Maintain minimum visual height of 2.5px so thin ice is clearly noticeable.
-        icePx = Math.min(chartH, Math.max(2.5, (iceH / maxDepth) * chartH));
+        // Physical ice thickness scaled against independent secondary right axis (iceScale.maxM).
+        icePx = yIce(iceH);
       }
       const y = padTop + icePx;
       if (i === 0) ctxHistory.moveTo(x, padTop);
@@ -3931,7 +4009,7 @@
     if (hasIce) {
       ctxHistory.lineTo(padLeft + chartW, padTop);
       ctxHistory.closePath();
-      ctxHistory.fillStyle = 'rgba(103, 232, 249, 0.35)';
+      ctxHistory.fillStyle = 'rgba(103, 232, 249, 0.25)';
       ctxHistory.fill();
 
       // Draw crisp stroke at ice-water boundary
@@ -3941,7 +4019,7 @@
         const iceH = history[i].hice || 0;
         if (iceH > 0.001) {
           const x = xPos(i);
-          const icePx = Math.min(chartH, Math.max(2.5, (iceH / maxDepth) * chartH));
+          const icePx = yIce(iceH);
           const y = padTop + icePx;
           if (!started) {
             ctxHistory.moveTo(x, y);
@@ -3954,7 +4032,7 @@
         }
       }
       ctxHistory.strokeStyle = 'rgba(103, 232, 249, 0.85)';
-      ctxHistory.lineWidth = 1.2;
+      ctxHistory.lineWidth = 1.5;
       ctxHistory.stroke();
     }
     ctxHistory.restore();
@@ -5060,7 +5138,7 @@
       const mouseY = e.clientY - rect.top;
 
       const padLeft = 45;
-      const padRight = 50;
+      const padRight = 85;
       const chartW = rect.width - padLeft - padRight;
 
       if (state.history.length > 1 && mouseX >= padLeft && mouseX <= padLeft + chartW) {
@@ -5261,7 +5339,8 @@
       generateHarmonicPerpetualSeries,
       parseMeteorologicalText,
       generateSynopticClimateSeries,
-      getDepthTickInterval
+      getDepthTickInterval,
+      getIceAxisScale
     });
   }
 
