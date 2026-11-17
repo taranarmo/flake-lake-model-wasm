@@ -122,6 +122,33 @@ describe('app.js UI & limnological formatting helpers', () => {
     assert.equal(polar.maxM, 1.5);
     assert.deepEqual([...polar.ticksCm], [0, 75, 150]);
   });
+
+  it('getHistoryIndexFromCoords maps canvas coordinates to exact simulation history timestamps', () => {
+    const rect = { left: 100, width: 800 }; // chart area: 45 to 800 - 85 = 715px width => 670px chartW
+    const historyLen = 100; // indices 0 to 99
+
+    // Exactly at chart left bound (padLeft = 45 -> clientX = 145)
+    assert.equal(appApi.getHistoryIndexFromCoords(145, rect, historyLen), 0);
+
+    // Left of chart (margin clamping)
+    assert.equal(appApi.getHistoryIndexFromCoords(100, rect, historyLen), 0);
+    assert.equal(appApi.getHistoryIndexFromCoords(50, rect, historyLen), 0);
+
+    // Exactly at chart right bound (padLeft + chartW = 45 + 670 = 715 -> clientX = 815)
+    assert.equal(appApi.getHistoryIndexFromCoords(815, rect, historyLen), 99);
+
+    // Right of chart (margin clamping)
+    assert.equal(appApi.getHistoryIndexFromCoords(900, rect, historyLen), 99);
+
+    // Exactly mid-point (ratio = 0.5 -> idx 50)
+    const midX = 100 + 45 + 670 / 2; // 480
+    assert.equal(appApi.getHistoryIndexFromCoords(midX, rect, historyLen), 50);
+
+    // Null checks for edge cases
+    assert.equal(appApi.getHistoryIndexFromCoords(200, null, historyLen), null);
+    assert.equal(appApi.getHistoryIndexFromCoords(200, rect, 1), null);
+    assert.equal(appApi.getHistoryIndexFromCoords(200, { left: 0, width: 50 }, historyLen), null); // chartW <= 0
+  });
 });
 
 describe('app.js planetary harmonic climatology helpers', () => {

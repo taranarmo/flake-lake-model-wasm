@@ -672,8 +672,9 @@
       <!-- Time Series History Section -->
       <section class="history-section">
         <div class="card-header">
-          <div class="card-title">
+          <div class="card-title" style="display: flex; align-items: center; gap: 8px;">
             <span>Simulation History (Time Series)</span>
+            <span id="history-header-time-pill" class="api-time-pill" style="display: none; font-size: 0.72rem; padding: 2px 7px;">Hour 0</span>
           </div>
           <div class="chart-legend">
             <div class="legend-item">
@@ -705,6 +706,14 @@
         <div class="history-canvas-wrapper">
           <canvas id="history-canvas"></canvas>
           <div id="history-tooltip" class="tooltip-box"></div>
+        </div>
+        <div id="history-scrubber-bar" class="history-scrubber-bar" style="display: none;">
+          <div class="history-scrubber-controls">
+            <span class="history-scrubber-label">Timeline</span>
+            <input type="range" id="history-scrubber" class="slider-input history-scrubber-input" min="0" max="100" value="0" title="Slide or click graph to select timestamp">
+            <span id="history-scrubber-time" class="api-time-pill">Hour 0</span>
+          </div>
+          <span class="history-scrubber-hint">💡 Click or drag anywhere on the graph to seek timestamp</span>
         </div>
       </section>
     </main>

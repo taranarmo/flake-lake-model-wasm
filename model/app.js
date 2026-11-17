@@ -1245,6 +1245,10 @@
     apiSourcePill: document.getElementById('api-source-pill'),
     apiTimePill: document.getElementById('api-time-pill'),
     apiScrubber: document.getElementById('api-scrubber'),
+    historyScrubberBar: document.getElementById('history-scrubber-bar'),
+    historyScrubber: document.getElementById('history-scrubber'),
+    historyScrubberTime: document.getElementById('history-scrubber-time'),
+    historyHeaderTimePill: document.getElementById('history-header-time-pill'),
     statTsfcMin: document.getElementById('stat-tsfc-min'),
     statTsfcMax: document.getElementById('stat-tsfc-max'),
     statIceDays: document.getElementById('stat-ice-days'),
@@ -1870,8 +1874,18 @@
         UI.apiScrubber.max = dataset.steps.length - 1;
         UI.apiScrubber.value = 0;
       }
+      if (UI.historyScrubber) {
+        UI.historyScrubber.max = dataset.steps.length - 1;
+        UI.historyScrubber.value = 0;
+      }
       if (UI.apiPlaybackBox) {
         UI.apiPlaybackBox.style.display = 'flex';
+      }
+      if (UI.historyScrubberBar) {
+        UI.historyScrubberBar.style.display = 'flex';
+      }
+      if (UI.historyHeaderTimePill) {
+        UI.historyHeaderTimePill.style.display = 'inline-block';
       }
       if (UI.apiSourcePill) {
         UI.apiSourcePill.style.display = 'inline-block';
@@ -2198,8 +2212,18 @@
         UI.apiScrubber.max = res.history.length - 1;
         UI.apiScrubber.value = 0;
       }
+      if (UI.historyScrubber) {
+        UI.historyScrubber.max = res.history.length - 1;
+        UI.historyScrubber.value = 0;
+      }
       if (UI.apiPlaybackBox) {
         UI.apiPlaybackBox.style.display = 'flex';
+      }
+      if (UI.historyScrubberBar) {
+        UI.historyScrubberBar.style.display = 'flex';
+      }
+      if (UI.historyHeaderTimePill) {
+        UI.historyHeaderTimePill.style.display = 'inline-block';
       }
       if (UI.apiSourcePill) {
         UI.apiSourcePill.style.display = 'inline-block';
@@ -2598,8 +2622,18 @@
         UI.apiScrubber.max = parsed.steps.length - 1;
         UI.apiScrubber.value = 0;
       }
+      if (UI.historyScrubber) {
+        UI.historyScrubber.max = parsed.steps.length - 1;
+        UI.historyScrubber.value = 0;
+      }
       if (UI.apiPlaybackBox) {
         UI.apiPlaybackBox.style.display = 'flex';
+      }
+      if (UI.historyScrubberBar) {
+        UI.historyScrubberBar.style.display = 'flex';
+      }
+      if (UI.historyHeaderTimePill) {
+        UI.historyHeaderTimePill.style.display = 'inline-block';
       }
       if (UI.apiSourcePill) {
         UI.apiSourcePill.style.display = 'inline-block';
@@ -3103,7 +3137,17 @@
 
       UI.apiScrubber.max = steps.length - 1;
       UI.apiScrubber.value = 0;
+      if (UI.historyScrubber) {
+        UI.historyScrubber.max = steps.length - 1;
+        UI.historyScrubber.value = 0;
+      }
       UI.apiPlaybackBox.style.display = 'flex';
+      if (UI.historyScrubberBar) {
+        UI.historyScrubberBar.style.display = 'flex';
+      }
+      if (UI.historyHeaderTimePill) {
+        UI.historyHeaderTimePill.style.display = 'inline-block';
+      }
 
       if (UI.apiSourcePill) {
         UI.apiSourcePill.style.display = 'inline-block';
@@ -3157,12 +3201,16 @@
     const forcing = state.datasetSeries[idx];
 
     state.datasetIndex = idx;
-    UI.apiScrubber.value = idx;
+    if (UI.apiScrubber) UI.apiScrubber.value = idx;
+    if (UI.historyScrubber) UI.historyScrubber.value = idx;
     engine.setState(res);
     engine.simulatedHours = idx;
     engine.dayOfYear = res.dayOfYear != null ? res.dayOfYear : 1;
     engine.hourOfDay = res.hourOfDay != null ? res.hourOfDay : 0;
-    UI.apiTimePill.textContent = res.timeStr || getSimulatedDateString(engine.dayOfYear, engine.hourOfDay);
+    const timeLabel = res.timeStr || getSimulatedDateString(engine.dayOfYear, engine.hourOfDay);
+    if (UI.apiTimePill) UI.apiTimePill.textContent = timeLabel;
+    if (UI.historyScrubberTime) UI.historyScrubberTime.textContent = timeLabel;
+    if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.textContent = timeLabel;
 
     updateTelemetry(res, forcing);
     renderLakeColumn();
@@ -3248,6 +3296,25 @@
     }
     engine.setLakeParameters({ depth: d });
     renderAll();
+  }
+
+  /**
+   * Determine simulation history index from horizontal client coordinate and canvas bounding rect.
+   * Clamps gracefully across left/right axis padding margins.
+   */
+  function getHistoryIndexFromCoords(clientX, rect, historyLength = null) {
+    const len = historyLength != null ? historyLength : (state.history ? state.history.length : 0);
+    if (!rect || len < 2) return null;
+    const mouseX = clientX - rect.left;
+    const padLeft = 45;
+    const padRight = 85;
+    const chartW = rect.width - padLeft - padRight;
+    if (chartW <= 0) return null;
+
+    const clampedX = Math.max(padLeft, Math.min(padLeft + chartW, mouseX));
+    const ratio = (clampedX - padLeft) / chartW;
+    const idx = Math.min(len - 1, Math.max(0, Math.round(ratio * (len - 1))));
+    return idx;
   }
 
   /**
@@ -4073,12 +4140,12 @@
     drawSeries(h => h.TwML, '#fbbf24', 2.2);
     drawSeries(h => h.Tsfc, '#f43f5e', 2.5);
 
-    // Active dataset scrub needle
+    // Active dataset scrub needle / playhead
     if (state.isDatasetMode && state.datasetIndex != null && history.length > 1) {
       const curIdx = Math.min(history.length - 1, state.datasetIndex);
       const curX = xPos(curIdx);
       ctxHistory.save();
-      ctxHistory.strokeStyle = '#ffffff';
+      ctxHistory.strokeStyle = '#38bdf8';
       ctxHistory.lineWidth = 1.5;
       ctxHistory.setLineDash([3, 3]);
       ctxHistory.beginPath();
@@ -4086,16 +4153,33 @@
       ctxHistory.lineTo(curX, padTop + chartH);
       ctxHistory.stroke();
 
+      // Top playhead cap (downward triangle)
+      ctxHistory.setLineDash([]);
+      ctxHistory.fillStyle = '#38bdf8';
+      ctxHistory.beginPath();
+      ctxHistory.moveTo(curX - 5, padTop - 7);
+      ctxHistory.lineTo(curX + 5, padTop - 7);
+      ctxHistory.lineTo(curX, padTop);
+      ctxHistory.closePath();
+      ctxHistory.fill();
+
+      // Bottom playhead cap (upward triangle)
+      ctxHistory.beginPath();
+      ctxHistory.moveTo(curX - 5, padTop + chartH + 7);
+      ctxHistory.lineTo(curX + 5, padTop + chartH + 7);
+      ctxHistory.lineTo(curX, padTop + chartH);
+      ctxHistory.closePath();
+      ctxHistory.fill();
+
       const curH = history[curIdx];
       if (curH) {
         const curY = yTemp(curH.Tsfc);
         ctxHistory.fillStyle = '#f43f5e';
         ctxHistory.beginPath();
-        ctxHistory.arc(curX, curY, 4, 0, Math.PI * 2);
+        ctxHistory.arc(curX, curY, 4.5, 0, Math.PI * 2);
         ctxHistory.fill();
         ctxHistory.strokeStyle = '#ffffff';
         ctxHistory.lineWidth = 1.5;
-        ctxHistory.setLineDash([]);
         ctxHistory.stroke();
       }
       ctxHistory.restore();
@@ -4648,6 +4732,8 @@
         if (UI.panelForcingApi) UI.panelForcingApi.style.display = 'none';
         if (UI.panelForcingCustom) UI.panelForcingCustom.style.display = 'none';
         if (UI.apiPlaybackBox) UI.apiPlaybackBox.style.display = 'none';
+        if (UI.historyScrubberBar) UI.historyScrubberBar.style.display = 'none';
+        if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.style.display = 'none';
         if (UI.apiSourcePill) UI.apiSourcePill.style.display = 'none';
         updateForcingModeContext('manual');
         UI.btnPlay.textContent = state.isRunning ? 'Pause' : 'Run';
@@ -4672,9 +4758,13 @@
         if (state.datasetResults && state.datasetResults.length > 0 && state.datasetResultsMode === 'curated') {
           state.isDatasetMode = true;
           if (UI.apiPlaybackBox) UI.apiPlaybackBox.style.display = 'flex';
+          if (UI.historyScrubberBar) UI.historyScrubberBar.style.display = 'flex';
+          if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.style.display = 'inline-block';
         } else {
           state.isDatasetMode = false;
           if (UI.apiPlaybackBox) UI.apiPlaybackBox.style.display = 'none';
+          if (UI.historyScrubberBar) UI.historyScrubberBar.style.display = 'none';
+          if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.style.display = 'none';
           state.isRunning = false;
           UI.btnPlay.textContent = 'Run';
           UI.clockDot.className = 'clock-dot paused';
@@ -4702,9 +4792,13 @@
         if (state.datasetResults && state.datasetResults.length > 0 && state.datasetResultsMode === 'perpetual') {
           state.isDatasetMode = true;
           if (UI.apiPlaybackBox) UI.apiPlaybackBox.style.display = 'flex';
+          if (UI.historyScrubberBar) UI.historyScrubberBar.style.display = 'flex';
+          if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.style.display = 'inline-block';
         } else {
           state.isDatasetMode = false;
           if (UI.apiPlaybackBox) UI.apiPlaybackBox.style.display = 'none';
+          if (UI.historyScrubberBar) UI.historyScrubberBar.style.display = 'none';
+          if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.style.display = 'none';
           state.isRunning = false;
           UI.btnPlay.textContent = 'Run';
           UI.clockDot.className = 'clock-dot paused';
@@ -4732,9 +4826,13 @@
         if (state.datasetResults && state.datasetResults.length > 0 && state.datasetResultsMode === 'api') {
           state.isDatasetMode = true;
           if (UI.apiPlaybackBox) UI.apiPlaybackBox.style.display = 'flex';
+          if (UI.historyScrubberBar) UI.historyScrubberBar.style.display = 'flex';
+          if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.style.display = 'inline-block';
         } else {
           state.isDatasetMode = false;
           if (UI.apiPlaybackBox) UI.apiPlaybackBox.style.display = 'none';
+          if (UI.historyScrubberBar) UI.historyScrubberBar.style.display = 'none';
+          if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.style.display = 'none';
           state.isRunning = false;
           UI.btnPlay.textContent = 'Run';
           UI.clockDot.className = 'clock-dot paused';
@@ -4759,9 +4857,13 @@
         if (state.datasetResults && state.datasetResults.length > 0 && state.datasetResultsMode === 'custom') {
           state.isDatasetMode = true;
           if (UI.apiPlaybackBox) UI.apiPlaybackBox.style.display = 'flex';
+          if (UI.historyScrubberBar) UI.historyScrubberBar.style.display = 'flex';
+          if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.style.display = 'inline-block';
         } else {
           state.isDatasetMode = false;
           if (UI.apiPlaybackBox) UI.apiPlaybackBox.style.display = 'none';
+          if (UI.historyScrubberBar) UI.historyScrubberBar.style.display = 'none';
+          if (UI.historyHeaderTimePill) UI.historyHeaderTimePill.style.display = 'none';
           state.isRunning = false;
           UI.btnPlay.textContent = 'Run';
           UI.clockDot.className = 'clock-dot paused';
@@ -4986,9 +5088,16 @@
       UI.btnFetchApi.addEventListener('click', handleFetchApiWeather);
     }
 
-    // Scrubber input
+    // Scrubber inputs
     if (UI.apiScrubber) {
       UI.apiScrubber.addEventListener('input', (e) => {
+        const idx = parseInt(e.target.value, 10);
+        applyDatasetStep(idx);
+      });
+    }
+
+    if (UI.historyScrubber) {
+      UI.historyScrubber.addEventListener('input', (e) => {
         const idx = parseInt(e.target.value, 10);
         applyDatasetStep(idx);
       });
@@ -5132,6 +5241,57 @@
       UI.profileTooltip.style.display = 'none';
     });
 
+    let isScrubbingHistory = false;
+
+    function handleHistoryPointerDown(e) {
+      if (e.button != null && e.button !== 0) return;
+      if (!state.isDatasetMode || !state.datasetResults || state.datasetResults.length === 0) return;
+      const rect = UI.historyCanvas.getBoundingClientRect();
+      const clientX = (e.touches && e.touches.length > 0) ? e.touches[0].clientX : e.clientX;
+      const idx = getHistoryIndexFromCoords(clientX, rect);
+      if (idx != null) {
+        isScrubbingHistory = true;
+        if (state.isRunning) {
+          state.isRunning = false;
+          if (UI.btnPlay) UI.btnPlay.textContent = 'Run';
+          if (UI.clockDot) UI.clockDot.className = 'clock-dot paused';
+        }
+        applyDatasetStep(idx);
+      }
+    }
+
+    function handleHistoryPointerMove(e) {
+      if (!isScrubbingHistory) return;
+      if (!state.isDatasetMode || !state.datasetResults || state.datasetResults.length === 0) return;
+      const rect = UI.historyCanvas.getBoundingClientRect();
+      const clientX = (e.touches && e.touches.length > 0) ? e.touches[0].clientX : e.clientX;
+      const idx = getHistoryIndexFromCoords(clientX, rect);
+      if (idx != null && idx !== state.datasetIndex) {
+        applyDatasetStep(idx);
+      }
+      if (e.cancelable && e.type && e.type.startsWith('touch')) {
+        e.preventDefault();
+      }
+    }
+
+    function handleHistoryPointerUp() {
+      if (isScrubbingHistory) {
+        isScrubbingHistory = false;
+        if (UI.historyCanvas) {
+          UI.historyCanvas.style.cursor = state.isDatasetMode ? 'pointer' : 'default';
+        }
+      }
+    }
+
+    UI.historyCanvas.addEventListener('mousedown', handleHistoryPointerDown);
+    window.addEventListener('mousemove', handleHistoryPointerMove);
+    window.addEventListener('mouseup', handleHistoryPointerUp);
+
+    UI.historyCanvas.addEventListener('touchstart', handleHistoryPointerDown, { passive: true });
+    UI.historyCanvas.addEventListener('touchmove', handleHistoryPointerMove, { passive: false });
+    UI.historyCanvas.addEventListener('touchend', handleHistoryPointerUp);
+    UI.historyCanvas.addEventListener('touchcancel', handleHistoryPointerUp);
+
     UI.historyCanvas.addEventListener('mousemove', (e) => {
       const rect = UI.historyCanvas.getBoundingClientRect();
       const mouseX = e.clientX - rect.left;
@@ -5142,6 +5302,12 @@
       const chartW = rect.width - padLeft - padRight;
 
       if (state.history.length > 1 && mouseX >= padLeft && mouseX <= padLeft + chartW) {
+        if (state.isDatasetMode) {
+          UI.historyCanvas.style.cursor = isScrubbingHistory ? 'ew-resize' : 'pointer';
+        } else {
+          UI.historyCanvas.style.cursor = 'default';
+        }
+
         const ratio = (mouseX - padLeft) / chartW;
         const idx = Math.min(state.history.length - 1, Math.max(0, Math.round(ratio * (state.history.length - 1))));
         state.hoverHistoryIndex = idx;
@@ -5167,13 +5333,19 @@
         }
 
         const tooltipW = 200;
-        const tooltipH = 160;
+        const tooltipH = state.isDatasetMode ? 180 : 160;
         const left = (mouseX + 15 + tooltipW > rect.width) ? (mouseX - tooltipW - 12) : (mouseX + 15);
         const top = Math.max(8, Math.min(rect.height - tooltipH - 8, mouseY - 25));
 
         UI.historyTooltip.style.display = 'block';
         UI.historyTooltip.style.left = `${left}px`;
         UI.historyTooltip.style.top = `${top}px`;
+
+        const seekHintHtml = state.isDatasetMode ? `
+          <div style="margin-top:5px; font-size:0.68rem; color:#38bdf8; border-top:1px dashed rgba(255,255,255,0.15); padding-top:3px; display:flex; align-items:center; gap:4px;">
+            <span>&#9654; Click or drag to seek timestamp</span>
+          </div>
+        ` : '';
 
         UI.historyTooltip.innerHTML = `
           <div style="font-weight:600; color:#38bdf8; margin-bottom:3px; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:2px;">${escapeHtml(headerTime)}</div>
@@ -5184,9 +5356,13 @@
           <div>h_ML: <b style="color:#c084fc;">${h.hML.toFixed(2)} m</b></div>
           ${h.hice > 0.0005 ? `<div>Ice: <b style="color:#67e8f9;">${(h.hice * 100).toFixed(1)} cm</b>${h.Tice != null ? ` (${h.Tice.toFixed(1)}°C)` : ''}</div>` : ''}
           ${h.hsnow > 0.0005 ? `<div>Snow: <b style="color:#e2e8f0;">${(h.hsnow * 100).toFixed(1)} cm</b></div>` : ''}
+          ${seekHintHtml}
         `;
         renderHistoryChart();
       } else {
+        if (!isScrubbingHistory) {
+          UI.historyCanvas.style.cursor = 'default';
+        }
         if (state.hoverHistoryIndex !== null) {
           state.hoverHistoryIndex = null;
           renderHistoryChart();
@@ -5197,6 +5373,9 @@
 
     UI.historyCanvas.addEventListener('mouseleave', () => {
       UI.historyTooltip.style.display = 'none';
+      if (!isScrubbingHistory) {
+        UI.historyCanvas.style.cursor = 'default';
+      }
       if (state.hoverHistoryIndex !== null) {
         state.hoverHistoryIndex = null;
         renderHistoryChart();
@@ -5340,7 +5519,8 @@
       parseMeteorologicalText,
       generateSynopticClimateSeries,
       getDepthTickInterval,
-      getIceAxisScale
+      getIceAxisScale,
+      getHistoryIndexFromCoords
     });
   }
 
