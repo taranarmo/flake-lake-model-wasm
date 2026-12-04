@@ -70,6 +70,8 @@ class SiteBuildTests(unittest.TestCase):
             os.path.join("model", "index.html"),
             os.path.join("model", "flake.wasm"),
             os.path.join("model", "wasm-base64.js"),
+            os.path.join("jupyter", "index.html"),
+            os.path.join("jupyter", "lab", "index.html"),
             "favicon.ico",
             os.path.join("model", "favicon.ico"),
             ".nojekyll",
@@ -96,6 +98,9 @@ class SiteBuildTests(unittest.TestCase):
         self.assertGreaterEqual(len(html_files), 14)
 
         for html_path in html_files:
+            rel_html = os.path.relpath(html_path, self.site_dir)
+            if rel_html.startswith("jupyter" + os.sep):
+                continue
             rel_dir = os.path.dirname(html_path)
             parser = LinkCollector()
             with open(html_path, "r", encoding="utf-8") as f:
@@ -113,6 +118,44 @@ class SiteBuildTests(unittest.TestCase):
                     broken.append((os.path.relpath(html_path, self.site_dir), val))
 
         self.assertEqual(broken, [], f"Broken internal links found: {broken}")
+
+    def test_jupyterlite_config_and_notebooks_valid(self):
+        env_path = os.path.join(ROOT, "jupyter", "environment.yml")
+        self.assertTrue(os.path.exists(env_path), "Missing jupyter/environment.yml")
+        with open(env_path, "r", encoding="utf-8") as f:
+            env_text = f.read()
+        for pkg in ("xeus-lfortran", "xeus-python", "numpy", "matplotlib"):
+            self.assertIn(pkg, env_text, f"Missing {pkg} in jupyter/environment.yml")
+
+        cfg_path = os.path.join(ROOT, "jupyter", "jupyter-lite.json")
+        self.assertTrue(os.path.exists(cfg_path), "Missing jupyter/jupyter-lite.json")
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        self.assertEqual(cfg.get("jupyter-config-data", {}).get("defaultKernelName"), "fortran")
+
+        nb_paths = sorted(glob.glob(os.path.join(ROOT, "jupyter", "content", "*.ipynb")))
+        self.assertGreaterEqual(len(nb_paths), 2)
+        kernels_seen = set()
+        for nb_path in nb_paths:
+            with open(nb_path, "r", encoding="utf-8") as f:
+                nb = json.load(f)
+            self.assertEqual(nb.get("nbformat"), 4, f"{nb_path} must be nbformat 4")
+            self.assertGreater(len(nb.get("cells", [])), 0, f"{nb_path} has no cells")
+            kname = nb.get("metadata", {}).get("kernelspec", {}).get("name")
+            self.assertIn(kname, ("fortran", "xpython"), f"Unexpected kernel {kname} in {nb_path}")
+            kernels_seen.add(kname)
+            if kname == "fortran":
+                for idx, cell in enumerate(nb.get("cells", [])):
+                    if cell.get("cell_type") != "code":
+                        continue
+                    src_lines = [ln.strip().lower() for ln in "".join(cell.get("source", [])).splitlines() if ln.strip()]
+                    if src_lines and not src_lines[0].startswith(("module ", "program ", "subroutine ", "function ")):
+                        self.assertNotIn(
+                            "implicit none",
+                            src_lines,
+                            f"{nb_path} cell {idx} has top-level 'implicit none' (unsupported by LFortran evaluator)",
+                        )
+        self.assertEqual(kernels_seen, {"fortran", "xpython"})
 
 
 if __name__ == "__main__":

@@ -8,11 +8,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1794831761,
-        "narHash": "sha256-H6HhGbaPiumhrxHF2CUXl0pm0M4YOtE7/yOzN+ZOo+8=",
+        "lastModified": 1795426266,
+        "narHash": "sha256-w4xAr1ixgshKadfx2bhKDG0S9e4eXYbSKcW0dqTnpsc=",
         "owner": "taranarmo",
         "repo": "flake-lake-model",
-        "rev": "7ca506f5bd6afd9c782543bfcac69c377dfe20cb",
+        "rev": "5f18df3c63d1d3a4aec03704a7adb317a55c262e",
         "type": "github"
       },
       "original": {
@@ -41,16 +41,16 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1795425743,
-        "narHash": "sha256-SwIEzitgMnkFtrfDxN2UKfJA3vkCW5DfXHCthMhpe9w=",
+        "lastModified": 1796090349,
+        "narHash": "sha256-5srci57zsJ5GoJXaLjCpxTUI/D8FJTt+uDCcC4gMcC0=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "8ae9f046d287dabb1b238aec465b2d14ae4580af",
+        "rev": "478c8314389ef60a6286b825d8ab363ab62f73bd",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
-        "ref": "master",
+        "ref": "nixpkgs-unstable",
         "repo": "nixpkgs",
         "type": "github"
       }

@@ -48,6 +48,22 @@ jobs:
         run: |
           rm -rf _site
           cp -RL result _site
+          chmod -R u+w _site
+
+      - name: Setup micromamba
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          init-shell: none
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Build JupyterLite Lab (Fortran & Python kernels)
+        run: |
+          bash ./scripts/build_jupyterlite.sh _site/jupyter
+          test -s _site/jupyter/lab/index.html
+          test -s _site/jupyter/xeus/kernels.json
+          test -s _site/jupyter/xeus/flake-jupyterlite/bin/xlfortran.wasm
 
       - name: Setup GitHub Pages
         if: ${{ !env.ACT }}

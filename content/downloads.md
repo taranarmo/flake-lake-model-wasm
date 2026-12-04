@@ -17,6 +17,7 @@ FLake source codes and boundary layer schemes are distributed freely under the *
 - **Documentation:** [FLake Synopsis (PDF, 107 KB)](assets/papers/flake_synopsis.pdf)
 - **Fortran Source Repository:** [taranarmo/flake-lake-model](https://github.com/taranarmo/flake-lake-model)
 - **Web Runtime & Interactive App:** [taranarmo/flake-lake-model-wasm](https://github.com/taranarmo/flake-lake-model-wasm)
+- **Interactive Notebooks (JupyterLite):** [Open Fortran & Python Lab in Browser](jupyter/lab/index.html?path=01_FLake_Fortran_Playground.ipynb)
 
 ## License (MIT)
 

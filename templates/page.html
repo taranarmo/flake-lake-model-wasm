@@ -6,10 +6,13 @@
     <div class="wasm-callout-text">
       <h3>Experience FLake Live in Your Browser</h3>
       <p>
-        The complete Fortran 90 thermodynamic core is compiled directly to WebAssembly using <strong>LFortran</strong>. Explore seasonal stratification, ice sheet growth, mixed-layer convective entrainment, or run single-step ODE calculations—all locally on your device with <strong>zero server backend required</strong>.
+        The complete Fortran 90 thermodynamic core is compiled directly to WebAssembly using <strong>LFortran</strong>. Explore seasonal stratification, ice sheet growth, mixed-layer convective entrainment, or run interactive Fortran &amp; Python notebooks in <strong>JupyterLite</strong>—all locally on your device with <strong>zero server backend required</strong>.
       </p>
     </div>
-    <a href="{{ base_url }}model/" class="wasm-callout-btn">Launch Simulation</a>
+    <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center;">
+      <a href="{{ base_url }}model/" class="wasm-callout-btn">Launch Simulation</a>
+      <a href="{{ base_url }}jupyter/lab/index.html?path=01_FLake_Fortran_Playground.ipynb" class="wasm-callout-btn" style="background: rgba(255,255,255,0.14); box-shadow: none; border: 1px solid rgba(255,255,255,0.35);">Open JupyterLite</a>
+    </div>
   </div>
   {% endif %}
 

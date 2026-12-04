@@ -2,7 +2,7 @@
   description = "FLake Lake Model in WebAssembly (compiled via LFortran)";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/master";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     systems.url = "github:nix-systems/default";
     flake-lake-model = {
       url = "github:taranarmo/flake-lake-model";
@@ -25,7 +25,7 @@
 
           flake-wasm = pkgs.stdenv.mkDerivation {
             pname = "flake-wasm";
-            version = "0.68.0";
+            version = "0.1";
 
             src = "${flake-lake-model}/src";
 
@@ -73,7 +73,7 @@ EOF
 
           site = pkgs.stdenv.mkDerivation {
             pname = "flake-lake-model-site";
-            version = "0.68.0";
+            version = "0.1";
 
             src = pkgs.lib.cleanSourceWith {
               src = ./.;
@@ -81,6 +81,7 @@ EOF
                 let base = baseNameOf path;
                 in !(pkgs.lib.hasPrefix "." base
                     || base == "_site"
+                    || base == "_jupyterlite"
                     || base == "dist"
                     || base == "build"
                     || base == "flake-lake-model");
@@ -132,15 +133,51 @@ EOF
           default = {
             type = "app";
             program = toString (pkgs.writeShellScript "serve-flake" ''
-              echo "Serving FLake Lake Model website on http://localhost:8000 ..."
               exec ${pkgs.python3}/bin/python3 - << 'EOF'
-import http.server, socketserver, json
+import http.server, socketserver, json, os, posixpath, urllib.parse
 
 DIRECTORY = "${site}"
+PORT = int(os.environ.get("PORT", "8000"))
+
+JUPYTER_DIR = None
+for candidate in ("_jupyterlite", os.path.join("flake-lake-model-wasm", "_jupyterlite")):
+    abs_cand = os.path.abspath(candidate)
+    if os.path.isfile(os.path.join(abs_cand, "lab", "index.html")):
+        JUPYTER_DIR = abs_cand
+        break
+
+if JUPYTER_DIR:
+    print(f"Mounting local JupyterLite bundle at /jupyter/ from: {JUPYTER_DIR}", flush=True)
+else:
+    print("No local _jupyterlite/ bundle found; /jupyter/ will serve the offline placeholder (run 'nix run .#jupyterlite' to build it locally).", flush=True)
+
+print(f"Serving FLake Lake Model website on http://localhost:{PORT} ...", flush=True)
 
 class SilentHealthCheckHandler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".wasm": "application/wasm",
+        ".mjs": "text/javascript",
+        ".json": "application/json",
+    }
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=DIRECTORY, **kwargs)
+
+    def translate_path(self, path):
+        if JUPYTER_DIR:
+            req_path = urllib.parse.unquote(urllib.parse.urlsplit(path).path)
+            if req_path == "/jupyter" or req_path.startswith("/jupyter/"):
+                sub = req_path[len("/jupyter"):].lstrip("/")
+                parts = [p for p in posixpath.normpath("/" + sub).split("/") if p and p not in (".", "..")]
+                return os.path.join(JUPYTER_DIR, *parts)
+        return super().translate_path(path)
+
+    def end_headers(self):
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        super().end_headers()
 
     def do_GET(self):
         if self.path in ("/api/status", "/api/status/", "/api/health"):
@@ -159,13 +196,32 @@ class SilentHealthCheckHandler(http.server.SimpleHTTPRequestHandler):
             return
         super().log_message(format, *args)
 
-socketserver.TCPServer.allow_reuse_address = True
-with socketserver.TCPServer(("0.0.0.0", 8000), SilentHealthCheckHandler) as httpd:
+class ThreadingHTTPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+with ThreadingHTTPServer(("0.0.0.0", PORT), SilentHealthCheckHandler) as httpd:
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
 EOF
+            '');
+          };
+
+          jupyterlite = {
+            type = "app";
+            program = toString (pkgs.writeShellScript "build-flake-jupyterlite" ''
+              set -euo pipefail
+              export PATH="${pkgs.lib.makeBinPath [ pkgs.micromamba pkgs.uv pkgs.python3 pkgs.coreutils pkgs.bash ]}:$PATH"
+              if [ -x "./scripts/build_jupyterlite.sh" ]; then
+                exec ./scripts/build_jupyterlite.sh "$@"
+              elif [ -x "./flake-lake-model-wasm/scripts/build_jupyterlite.sh" ]; then
+                exec ./flake-lake-model-wasm/scripts/build_jupyterlite.sh "$@"
+              else
+                echo "Error: run from the flake-lake-model-wasm or flake-lake-project root directory." >&2
+                exit 1
+              fi
             '');
           };
         }
@@ -185,6 +241,7 @@ EOF
               lfortran
               llvmPackages.lld
               llvmPackages.llvm
+              micromamba
               uv
               pythonEnv
               nodejs

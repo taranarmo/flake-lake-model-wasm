@@ -4,6 +4,7 @@ A modernized, responsive, and easy-to-maintain web presence for the **FLake (Fre
 
 Live Website: **[https://taranarmo.github.io/flake-lake-model-wasm/](https://taranarmo.github.io/flake-lake-model-wasm/)**  
 Interactive WebAssembly Model: **[https://taranarmo.github.io/flake-lake-model-wasm/model/](https://taranarmo.github.io/flake-lake-model-wasm/model/)**  
+JupyterLite Lab (Fortran & Python): **[https://taranarmo.github.io/flake-lake-model-wasm/jupyter/lab/index.html](https://taranarmo.github.io/flake-lake-model-wasm/jupyter/lab/index.html)**  
 Core Fortran Model: **[https://github.com/taranarmo/flake-lake-model](https://github.com/taranarmo/flake-lake-model)**
 
 ---
@@ -14,6 +15,7 @@ Core Fortran Model: **[https://github.com/taranarmo/flake-lake-model](https://gi
 
 ### Key Highlights of the Modernized Site:
 - **Zero-Backend Architecture**: The original CGI-based model runner (`_model?LAT=...`) has been replaced with a 100% client-side WebAssembly simulation compiled via **LFortran 0.68.0**. No server backend, database, or CGI scripts required.
+- **In-Browser JupyterLite Lab (`jupyter/`)**: Bundles both **Fortran** (`xeus-lfortran`) and **Python** (`xeus-python` with `numpy` and `matplotlib`) WebAssembly kernels from `emscripten-forge-4x`, along with curated FLake notebooks for interactive Fortran physics, synthetic forcing generation, and visualization.
 - **Dedicated Online Model Subsection**: Located under [`model/`](model/) with interactive lake column visualizer, seasonal presets, atmospheric forcing sliders, time-series plotting, and a single-step ODE numerical calculator.
 - **Complete Information Architecture**: Recreates all original sections including Applications, Users directory (with instant search), Documentation & Routines, Useful Hints, Publications bibliography (with instant filter), Model Downloads, Verification Test Runs (tabbed interface for Heiligensee, Müggelsee, Stechlinsee), External-parameter datasets (GLDBv2), Observational datasets, Community links, and Forum.
 - **Markdown Content Source of Truth**: All page contents are authored in Markdown under [`content/*.md`](content/) with YAML frontmatter, making it effortless for scientists and researchers to edit text, add tables, or create new sections without touching raw HTML.
@@ -82,13 +84,13 @@ The interactive model lives in `model/` and runs 100% in the client's browser:
 
 ## Local Development & Preview
 
-Start a local static web server from the repository root:
+Start a local static web server from the repository root (includes COOP/COEP headers required by JupyterLite's `SharedArrayBuffer` workers):
 ```bash
-# Using Makefile (runs via uv)
-make serve
+# Optionally build the JupyterLite bundle first (requires micromamba + uv)
+make jupyterlite
 
-# Or using uv directly
-uv run python -m http.server 8000
+# Rebuild site and serve via scripts/serve.py (http://localhost:8000)
+make serve
 ```
 Open **[http://localhost:8000](http://localhost:8000)** in your browser.
 
@@ -112,8 +114,11 @@ nix build .#wasm
 
 ### Run and serve locally:
 ```bash
+# Build the local JupyterLite bundle (fetches emscripten-forge-4x kernels once into ./_jupyterlite)
+nix run .#jupyterlite
+
+# Builds the static site and serves on http://localhost:8000 (automatically mounts ./_jupyterlite at /jupyter/)
 nix run
-# Builds the site and serves on http://localhost:8000
 ```
 
 ### Interactive development shell:

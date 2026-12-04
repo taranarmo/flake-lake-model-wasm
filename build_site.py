@@ -30,6 +30,7 @@ SITE_DATA_DIR = os.path.join(SCRIPT_DIR, "site_data")
 TEMPLATES_DIR = os.path.join(SCRIPT_DIR, "templates")
 ASSETS_DIR = os.path.join(SCRIPT_DIR, "assets")
 MODEL_DIR = os.path.join(SCRIPT_DIR, "model")
+JUPYTERLITE_DIR = os.path.join(SCRIPT_DIR, "_jupyterlite")
 OUTPUT_DIR = os.path.join(SCRIPT_DIR, "_site")
 
 def load_json(filename):
@@ -203,6 +204,43 @@ def main():
         dest_root_data = os.path.join(OUTPUT_DIR, "data")
         shutil.copytree(root_data_dir, dest_root_data, dirs_exist_ok=True)
         print("  -> Copied data/ => _site/data/")
+
+    # 7b. Copy JupyterLite bundle to _site/jupyter/ (or emit offline placeholder pages)
+    dest_jupyter = os.path.join(OUTPUT_DIR, "jupyter")
+    if os.path.exists(os.path.join(JUPYTERLITE_DIR, "lab", "index.html")):
+        shutil.copytree(JUPYTERLITE_DIR, dest_jupyter, dirs_exist_ok=True)
+        print("  -> Copied _jupyterlite/ => _site/jupyter/")
+    else:
+        os.makedirs(os.path.join(dest_jupyter, "lab"), exist_ok=True)
+        fallback_tpl = (
+            "<!DOCTYPE html>\n"
+            "<html lang=\"en\">\n"
+            "<head>\n"
+            "  <meta charset=\"UTF-8\">\n"
+            "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n"
+            "  <title>FLake JupyterLite Notebooks</title>\n"
+            "  <style>\n"
+            "    body {{ font-family: system-ui, sans-serif; max-width: 680px; margin: 4rem auto; padding: 0 1.5rem; color: #0f172a; line-height: 1.6; }}\n"
+            "    code {{ background: #f1f5f9; padding: 0.15rem 0.4rem; border-radius: 4px; }}\n"
+            "    a.btn {{ display: inline-block; margin-top: 1rem; margin-right: 0.75rem; padding: 0.6rem 1.1rem; background: #028090; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600; }}\n"
+            "    a.btn-alt {{ background: #0a2540; }}\n"
+            "  </style>\n"
+            "</head>\n"
+            "<body>\n"
+            "  <h1>FLake JupyterLite Lab (Not Bundled in Offline Build)</h1>\n"
+            "  <p>This local build of the FLake static site was generated without the WebAssembly JupyterLite kernel bundle.</p>\n"
+            "  <p>To assemble the full in-browser Fortran and Python JupyterLite environment locally, run:</p>\n"
+            "  <p><code>make jupyterlite &amp;&amp; make site</code></p>\n"
+            "  <a class=\"btn\" href=\"https://taranarmo.github.io/flake-lake-model-wasm/jupyter/lab/index.html\">Open Live Hosted JupyterLite</a>\n"
+            "  <a class=\"btn btn-alt\" href=\"{back_href}\">Back to FLake Website</a>\n"
+            "</body>\n"
+            "</html>\n"
+        )
+        with open(os.path.join(dest_jupyter, "index.html"), "w", encoding="utf-8") as f:
+            f.write(fallback_tpl.format(back_href="../index.html"))
+        with open(os.path.join(dest_jupyter, "lab", "index.html"), "w", encoding="utf-8") as f:
+            f.write(fallback_tpl.format(back_href="../../index.html"))
+        print("  -> Created placeholder _site/jupyter/ (run 'make jupyterlite' for full lab)")
 
     # 8. Ensure Favicon and .nojekyll in _site/
     ensure_favicon()

@@ -14,6 +14,8 @@ __pycache__/
 
 # Static site build output
 _site/
+_jupyterlite/
+.jupyterlite.doit.db*
 result
 result-*
 
