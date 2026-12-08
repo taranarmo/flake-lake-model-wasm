@@ -173,7 +173,7 @@ class FLakeEngine {
 
       // Optical parameters
       opticpar_water: allocOptic(this.extinWater),
-      opticpar_ice: allocOptic(17.1),
+      opticpar_ice: allocOptic(1e7),
       opticpar_snow: allocOptic(1e7),
 
       // Output prognostic states

@@ -128,6 +128,36 @@ describe('FLakeEngine parameters, presets, and stepping', () => {
     assert.ok(Number.isFinite(engine.state.hice) && engine.state.hice > 0.02);
     assert.ok(engine.state.Tsfc <= 0.01);
   });
+
+  it('uses opaque ice defaults and reflects extinWater clarity changes in physics', async () => {
+    const runWithClarity = async (extinWater) => {
+      const engine = await createReadyEngine();
+      assert.equal(engine.memView.getFloat64(engine.ptrs.opticpar_ice + 88, true), 1e7);
+      engine.setLakeParameters({ depth: 15.0, fetch: 2000.0, extinWater });
+      engine.resetState('summer');
+
+      for (let hour = 0; hour < 72; hour++) {
+        const hourOfDay = hour % 24;
+        const solar = hourOfDay >= 6 && hourOfDay <= 18
+          ? 600 * Math.sin(((hourOfDay - 6) / 12) * Math.PI)
+          : 0;
+        const airTemp = 18 + 5 * Math.sin(((hourOfDay - 9) / 24) * 2 * Math.PI);
+        const wind = 3.5 + 1.5 * Math.cos((hourOfDay / 24) * 2 * Math.PI);
+        engine.step({ T_air: airTemp, solar, wind, snowRate: 0.0 });
+      }
+      for (const key of ['Tsfc', 'TwML', 'Tbot', 'Tmnw', 'hML']) {
+        assert.ok(Number.isFinite(engine.state[key]), `${key} must be finite for extinWater=${extinWater}`);
+      }
+      return { ...engine.state };
+    };
+
+    const clear = await runWithClarity(0.3);
+    const turbid = await runWithClarity(3.0);
+    assert.ok(
+      Math.abs(clear.hML - turbid.hML) > 0.05 || Math.abs(clear.Tbot - turbid.Tbot) > 0.01,
+      `Expected clear (0.3) vs turbid (3.0) water to differ: clear=${JSON.stringify(clear)}, turbid=${JSON.stringify(turbid)}`
+    );
+  });
 });
 
 describe('FLakeEngine profiles, regimes, and isolated runners', () => {
