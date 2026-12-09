@@ -16,6 +16,6 @@ Welcome to the browser-based **FLake (Freshwater Lake Model)** JupyterLite envir
 ## Bundled Reference Datasets (`data/`)
 
 - `data/Potsdam80-96.dat` — Multi-year daily meteorological forcing (1980–1996, Potsdam)
-- `data/Heiligensee80-96.nml` — FLake namelist configuration for Heiligensee (4.5 m shallow polymictic lake)
+- `data/Heiligensee80-96.nml` — FLake namelist configuration for Heiligensee (5.9 m shallow polymictic lake)
 - `data/Stechlin94-98.dat` — Meteorological forcing (1994–1998, Lake Stechlin)
-- `data/Stechlin94-98.nml` — FLake namelist configuration for Lake Stechlin (22.8 m deep dimictic lake)
+- `data/Stechlin94-98.nml` — FLake namelist configuration for Lake Stechlin (23 m deep dimictic lake)

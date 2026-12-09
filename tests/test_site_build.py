@@ -155,6 +155,17 @@ class SiteBuildTests(unittest.TestCase):
                             src_lines,
                             f"{nb_path} cell {idx} has top-level 'implicit none' (unsupported by LFortran evaluator)",
                         )
+                    counted_do_depth = 0
+                    for ln in src_lines:
+                        if re.match(r"^do\s+[a-z_][a-z0-9_]*\s*=", ln):
+                            counted_do_depth += 1
+                        elif re.match(r"^end\s*do\b", ln):
+                            counted_do_depth = max(0, counted_do_depth - 1)
+                        elif counted_do_depth > 0 and re.match(r"^print\b", ln):
+                            self.fail(
+                                f"{nb_path} cell {idx} uses 'print' inside a counted do loop "
+                                "(xeus-lfortran 0.66.0 silently drops 'print' inside counted do loops; use 'write(*, ...)' instead)"
+                            )
         self.assertEqual(kernels_seen, {"fortran", "xpython"})
 
 
