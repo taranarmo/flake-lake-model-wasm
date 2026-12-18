@@ -35,6 +35,7 @@
     fetchNasaPowerSeries,
     GeoLocationPicker,
     createCharts,
+    validateYearRange,
     buildPermalinkQuery,
     parsePermalink
   } = globalThis.FLake;
@@ -243,6 +244,9 @@
     geoMapCursorCoords: document.getElementById('geo-map-cursor-coords'),
     geoMapTooltip: document.getElementById('geo-map-tooltip'),
     apiPeriod: document.getElementById('api-period'),
+    apiYearRange: document.getElementById('api-year-range'),
+    apiYearFrom: document.getElementById('api-year-from'),
+    apiYearTo: document.getElementById('api-year-to'),
     btnFetchApi: document.getElementById('btn-fetch-api'),
     apiStatusBox: document.getElementById('api-status-box'),
     apiStatusText: document.getElementById('api-status-text'),
@@ -1261,6 +1265,16 @@
     const lat = parseFloat(UI.apiLat.value);
     const lon = parseFloat(UI.apiLon.value);
     const period = UI.apiPeriod.value;
+    const periodOptions = {};
+    if (period === 'years') {
+      periodOptions.fromYear = parseInt(UI.apiYearFrom.value, 10);
+      periodOptions.toYear = parseInt(UI.apiYearTo.value, 10);
+      const rangeError = validateYearRange(periodOptions.fromYear, periodOptions.toYear);
+      if (rangeError) {
+        showApiStatus(rangeError, "error");
+        return;
+      }
+    }
 
     if (isNaN(lat) || lat < -90 || lat > 90) {
       showApiStatus("Please enter a valid latitude (-90 to 90).", "error");
@@ -1272,9 +1286,10 @@
     }
 
     const hydroRange = getHydrologicalYearDates();
+    const periodKey = period === 'years' ? `years-${periodOptions.fromYear}-${periodOptions.toYear}` : period;
     const cacheId = (period === 'pastYear' || period === 'latestYear')
       ? `api-v2:${lat.toFixed(2)}:${lon.toFixed(2)}:${period}:${hydroRange.startYear}-${hydroRange.endYear}`
-      : `api-v2:${lat.toFixed(2)}:${lon.toFixed(2)}:${period}`;
+      : `api-v2:${lat.toFixed(2)}:${lon.toFixed(2)}:${periodKey}`;
     UI.btnFetchApi.disabled = true;
 
     try {
@@ -1292,7 +1307,7 @@
       } else {
         showApiStatus(`Requesting weather data for (${lat.toFixed(2)}°, ${lon.toFixed(2)}°)...`, "");
         try {
-          const netResult = await fetchOpenMeteoSeries(lat, lon, period);
+          const netResult = await fetchOpenMeteoSeries(lat, lon, period, periodOptions);
           steps = netResult.steps;
           providerName = 'Open-Meteo ERA5';
           filledValues = netResult.filledValues || 0;
@@ -1301,7 +1316,7 @@
           console.warn("Open-Meteo failed, attempting fallback to NASA POWER:", openMeteoErr);
           try {
             showApiStatus(`Open-Meteo unavailable (${openMeteoErr.message}). Querying NASA POWER global reanalysis...`, "info");
-            const nasaResult = await fetchNasaPowerSeries(lat, lon, period);
+            const nasaResult = await fetchNasaPowerSeries(lat, lon, period, periodOptions);
             steps = nasaResult.steps;
             providerName = 'NASA POWER';
             filledValues = nasaResult.filledValues || 0;
@@ -1317,7 +1332,7 @@
             } else {
               // Self-contained Earth climatology generator fallback
               showApiStatus(`APIs unreachable and no cache found. Synthesizing series using offline Earth climatology for (${lat.toFixed(2)}°, ${lon.toFixed(2)}°)...`, "offline");
-              const climResult = generateSynopticClimateSeries(lat, lon, period, globalHarmonicsCache);
+              const climResult = generateSynopticClimateSeries(lat, lon, period, globalHarmonicsCache, periodOptions);
               steps = climResult.steps;
               providerName = 'Offline Climatology';
               await WeatherCache.set(cacheId, steps, { lat, lon, period, source: providerName });
@@ -2290,6 +2305,15 @@
         if (UI.apiLakePreset) UI.apiLakePreset.value = 'custom';
       }
     };
+    // Year inputs are only relevant for the multi-year ERA5 period
+    if (UI.apiPeriod && UI.apiYearRange) {
+      const syncYearRange = () => {
+        UI.apiYearRange.style.display = UI.apiPeriod.value === 'years' ? 'flex' : 'none';
+      };
+      UI.apiPeriod.addEventListener('change', syncYearRange);
+      syncYearRange();
+    }
+
     if (UI.apiLat) UI.apiLat.addEventListener('input', handleManualCoordinatesChange);
     if (UI.apiLon) UI.apiLon.addEventListener('input', handleManualCoordinatesChange);
 
@@ -2642,6 +2666,8 @@
         lat: UI.apiLat && UI.apiLat.value,
         lon: UI.apiLon && UI.apiLon.value,
         period: UI.apiPeriod && UI.apiPeriod.value,
+        from: UI.apiPeriod && UI.apiPeriod.value === 'years' ? UI.apiYearFrom.value : null,
+        to: UI.apiPeriod && UI.apiPeriod.value === 'years' ? UI.apiYearTo.value : null,
         depth: state.lakeDepth,
         kappa: state.waterClarity
       });
@@ -2706,6 +2732,10 @@
       if (link.lat != null) {
         setInputValue(UI.apiLat, link.lat.toFixed(2), 'input');
         setInputValue(UI.apiLon, link.lon.toFixed(2), 'input');
+      }
+      if (link.from != null) {
+        setInputValue(UI.apiYearFrom, link.from);
+        setInputValue(UI.apiYearTo, link.to);
       }
       if (link.period) setInputValue(UI.apiPeriod, link.period);
       if (link.depth != null) updateLakeDepth(link.depth);

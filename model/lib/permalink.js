@@ -3,6 +3,7 @@
  * reads them back, validating every value so a hand-edited URL cannot inject odd input.
  *
  *   ?mode=api&lat=52.43&lon=13.63&period=pastYear&depth=4.9&kappa=1.2&run=1
+ *   ?mode=api&lat=61.7&lon=34.4&period=years&from=2015&to=2020&run=1
  *   ?mode=curated&lake=stechlin&run=1
  *   ?mode=perpetual&lake=custom_coords&lat=61.7&lon=34.4&run=1
  *
@@ -63,6 +64,13 @@
 
     const period = q.get('period');
     if (period && (!allowed.periods || allowed.periods.includes(period))) link.period = period;
+    // Multi-year ERA5 range (period=years); range rules are checked again by validateYearRange
+    const fromYear = finiteIn(q.get('from'), 1900, 2200);
+    const toYear = finiteIn(q.get('to'), 1900, 2200);
+    if (fromYear != null && toYear != null) {
+      link.from = Math.floor(fromYear);
+      link.to = Math.floor(toYear);
+    }
 
     const lake = q.get('lake');
     if (lake) {

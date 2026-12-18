@@ -422,3 +422,59 @@ describe('shareable links (lib/permalink.js)', () => {
     assert.ok('depth' in p && 'kappa' in p);
   });
 });
+
+describe('multi-year ERA5 runs', () => {
+  const time = require(path.join(ROOT, 'model', 'lib', 'time.js'));
+  const now = new Date(Date.UTC(2026, 11, 18));
+
+  it('validates year ranges', () => {
+    assert.equal(time.validateYearRange(2015, 2020, now), null);
+    assert.equal(time.validateYearRange(2020, 2020, now), null);
+    assert.match(time.validateYearRange(1939, 1945, now), /1940/);
+    assert.match(time.validateYearRange(2020, 2027, now), /after 2026/);
+    assert.match(time.validateYearRange(2020, 2015, now), /before/);
+    assert.match(time.validateYearRange(2000, 2015, now), /At most 10/);
+    assert.match(time.validateYearRange(2015.5, 2016, now), /whole years/);
+  });
+
+  it('counts days including leap years', () => {
+    assert.equal(time.getYearRangeDates(2015, 2020).days, 6 * 365 + 2);
+    assert.equal(time.getYearRangeDates(2023, 2023).days, 365);
+    assert.equal(time.getYearRangeDates(2015, 2016).endD.toISOString().slice(0, 10), '2016-12-31');
+  });
+
+  it('builds the matching offline fallback series and requests the range from Open-Meteo', async () => {
+    const climate = require(path.join(ROOT, 'model', 'lib', 'climate.js'));
+    const series = climate.generateSynopticClimateSeries(60, 30, 'years', null, { fromYear: 2015, toYear: 2016 });
+    assert.equal(series.steps.length, (365 + 366) * 24);
+    assert.equal(series.steps[0].dateStr, '2015-01-01');
+    assert.equal(series.steps[series.steps.length - 1].dateStr, '2016-12-31');
+
+    const providers = require(path.join(ROOT, 'model', 'lib', 'providers.js'));
+    const realFetch = globalThis.fetch;
+    let requested = null;
+    globalThis.fetch = async (url) => {
+      requested = new URL(url);
+      return { ok: true, json: async () => ({ hourly: {
+        time: ['2015-01-01T00:00', '2015-01-01T01:00'], temperature_2m: [1, 2], shortwave_radiation: [0, 0],
+        wind_speed_10m: [3, 3], relative_humidity_2m: [80, 80], surface_pressure: [1000, 1000],
+        cloud_cover: [50, 50], snowfall: [0, 0]
+      } }) };
+    };
+    try {
+      await providers.fetchOpenMeteoSeries(60, 30, 'years', { fromYear: 2015, toYear: 2020 });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    assert.equal(requested.searchParams.get('start_date'), '2015-01-01');
+    assert.equal(requested.searchParams.get('end_date'), '2020-12-31');
+  });
+
+  it('carries the range in shareable links', () => {
+    const { buildPermalinkQuery, parsePermalink } = require(path.join(ROOT, 'model', 'lib', 'permalink.js'));
+    const q = buildPermalinkQuery({ mode: 'api', lat: 60, lon: 30, period: 'years', from: '2015', to: '2020', run: true });
+    const link = parsePermalink(q, { periods: ['years'] });
+    assert.equal(link.from, 2015);
+    assert.equal(link.to, 2020);
+  });
+});

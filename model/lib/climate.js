@@ -9,7 +9,7 @@
   if (typeof module !== 'undefined' && typeof require === 'function') {
     require('./time.js');
   }
-  const { MONTHS, getHydrologicalYearDates } = FLake;
+  const { MONTHS, getHydrologicalYearDates, getYearRangeDates } = FLake;
 
   function interpolateHarmonics(lat, lon, harmonicsData, elevationM = 0) {
     if (!harmonicsData || !harmonicsData.grid || harmonicsData.grid.length === 0) {
@@ -188,7 +188,7 @@
    * Generates continuous hourly astronomical solar radiation and synoptic weather variations
    * for any latitude and longitude on Earth without requiring external network connectivity.
    */
-  function generateSynopticClimateSeries(lat, lon, period = 'climatology', harmonics = null) {
+  function generateSynopticClimateSeries(lat, lon, period = 'climatology', harmonics = null, options = {}) {
     const phi = (lat * Math.PI) / 180.0;
     const isNorth = lat >= 0;
     const phaseShift = isNorth ? 0 : Math.PI;
@@ -232,6 +232,10 @@
       startDate = new Date(Date.UTC(2024, 0, 1));
     } else if (period === '2023') {
       startDate = new Date(Date.UTC(2023, 0, 1));
+    } else if (period === 'years') {
+      const range = getYearRangeDates(options.fromYear, options.toYear);
+      startDate = range.startD;
+      totalDays = range.days;
     } else {
       startDate = new Date(Date.UTC(2024, 0, 1));
     }

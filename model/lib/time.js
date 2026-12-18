@@ -60,7 +60,33 @@
     return { startYear, endYear, startD, endD };
   }
 
-  const api = { MONTHS, DAYS_IN_MONTHS, isLeapYear, getSimulatedDateString, getHydrologicalYearDates };
+  /** First year of the ERA5 reanalysis, and the longest year range the app will request. */
+  const ERA5_FIRST_YEAR = 1940;
+  const MAX_RANGE_YEARS = 10;
+
+  /**
+   * Checks a calendar-year range for a multi-year ERA5 run. Returns an error message, or null
+   * when the range is valid (ERA5_FIRST_YEAR..current year, at most MAX_RANGE_YEARS years).
+   */
+  function validateYearRange(fromYear, toYear, now = new Date()) {
+    const current = now.getUTCFullYear();
+    if (!Number.isInteger(fromYear) || !Number.isInteger(toYear)) return 'Enter whole years for the range.';
+    if (fromYear < ERA5_FIRST_YEAR) return `ERA5 starts in ${ERA5_FIRST_YEAR}.`;
+    if (toYear > current) return `The range cannot end after ${current}.`;
+    if (toYear < fromYear) return 'The last year must not be before the first year.';
+    if (toYear - fromYear + 1 > MAX_RANGE_YEARS) return `At most ${MAX_RANGE_YEARS} years per run.`;
+    return null;
+  }
+
+  /** UTC dates of Jan 1 of fromYear and Dec 31 of toYear, and the number of days in between. */
+  function getYearRangeDates(fromYear, toYear) {
+    const startD = new Date(Date.UTC(fromYear, 0, 1));
+    const endD = new Date(Date.UTC(toYear, 11, 31));
+    const days = Math.round((endD - startD) / 86400000) + 1;
+    return { startD, endD, days };
+  }
+
+  const api = { MONTHS, DAYS_IN_MONTHS, isLeapYear, getSimulatedDateString, getHydrologicalYearDates, ERA5_FIRST_YEAR, MAX_RANGE_YEARS, validateYearRange, getYearRangeDates };
   Object.assign(FLake, api);
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : window);

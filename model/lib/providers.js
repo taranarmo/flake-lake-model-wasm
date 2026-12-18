@@ -10,9 +10,9 @@
     require('./time.js');
     require('./forcing-io.js');
   }
-  const { getHydrologicalYearDates, fillForcingGaps } = FLake;
+  const { getHydrologicalYearDates, getYearRangeDates, fillForcingGaps } = FLake;
 
-  async function fetchOpenMeteoSeries(lat, lon, period) {
+  async function fetchOpenMeteoSeries(lat, lon, period, options = {}) {
     let url = '';
     const now = new Date();
 
@@ -39,6 +39,10 @@
     } else if (period === '2024' || period === '2023') {
       params.set('start_date', `${period}-01-01`);
       params.set('end_date', `${period}-12-31`);
+    } else if (period === 'years') {
+      const { startD, endD } = getYearRangeDates(options.fromYear, options.toYear);
+      params.set('start_date', fmt(startD));
+      params.set('end_date', fmt(endD));
     } else if (period === 'recent30') {
       // Hours not yet published by ERA5 come back as null and are trimmed below.
       const endD = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 2));
@@ -129,7 +133,7 @@
     return { steps, data, provider: 'Open-Meteo ERA5', filledValues: cols.filledCount };
   }
 
-  async function fetchNasaPowerSeries(lat, lon, period) {
+  async function fetchNasaPowerSeries(lat, lon, period, options = {}) {
     const now = new Date();
     const fmt = d => {
       const y = d.getUTCFullYear();
@@ -149,6 +153,10 @@
     } else if (period === '2023') {
       startStr = '20230101';
       endStr = '20231231';
+    } else if (period === 'years') {
+      const { startD, endD } = getYearRangeDates(options.fromYear, options.toYear);
+      startStr = fmt(startD);
+      endStr = fmt(endD);
     } else if (period === 'recent30') {
       const endD = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 3));
       const startD = new Date(Date.UTC(endD.getUTCFullYear(), endD.getUTCMonth(), endD.getUTCDate() - 30));

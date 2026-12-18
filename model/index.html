@@ -306,10 +306,19 @@
                   <option value="pastYear" selected>Latest Hydrological Year (Oct 1 – Sep 30 - 8,760 hrs)</option>
                   <option value="2024">Full Year 2024 (ERA5 Reanalysis - 8,784 hrs)</option>
                   <option value="2023">Full Year 2023 (ERA5 Reanalysis - 8,760 hrs)</option>
+                  <option value="years">Year Range (ERA5 Reanalysis, up to 10 years)</option>
                   <option value="recent30">Past 30 Days (Recent ERA5 - 720 hrs)</option>
                   <option value="forecast">Live Observed + 7-Day Forecast (DWD/ECMWF)</option>
                   <option value="climatology">Offline Earth Climatology (100% Offline - 8,760 hrs)</option>
                 </select>
+                <div id="api-year-range" class="api-coords-row" style="display: none; margin-top: 0.4rem; gap: 0.5rem;">
+                  <label class="control-label" style="font-size: 0.72rem;">From
+                    <input type="number" id="api-year-from" class="api-input" min="1940" step="1" value="2015">
+                  </label>
+                  <label class="control-label" style="font-size: 0.72rem;">To
+                    <input type="number" id="api-year-to" class="api-input" min="1940" step="1" value="2020">
+                  </label>
+                </div>
               </div>
 
               <!-- Fetch & Run Button -->

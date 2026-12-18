@@ -80,6 +80,7 @@ single source of truth for the simulator (`app.js`, `flake-engine.js`, `style.cs
 - **Zero backend required**: Integrates the Fortran 90 lake equations directly in WebAssembly.
 - **Ultra-compact**: The compiled `flake.wasm` core is only **26.4 KB**.
 - **Offline / Portable**: Includes a Base64 fallback in `wasm-base64.js` so it can run even without an HTTP server under `file://`. It is only loaded when fetching `flake.wasm` is not possible.
+- **Multi-year ERA5 runs**: the *Year Range* period fetches up to 10 calendar years of hourly ERA5 (1940 onwards) in one run, e.g. to see inter-annual variability or spin-up. Shareable links carry the range (`period=years&from=2015&to=2020`).
 - **Shareable links**: the **Share** button copies a link that reopens the current forcing mode and inputs and runs them, e.g. `model/index.html?mode=curated&lake=stechlin&run=1` or `?mode=api&lat=52.43&lon=13.63&period=pastYear&depth=4.9&kappa=1.2&run=1` (modes `api`, `curated`, `perpetual`, `custom`, `manual`; uploaded files are not part of a link). Values are validated in `model/lib/permalink.js`; a link with an unknown lake is shown but not run.
 - **Forcing physics**: Specific humidity and incoming longwave radiation are computed by the engine with FLake's own `SfcFlx_spechum` / `SfcFlx_lwradatm` (total cloud also used as low cloud, as in the CLI driver and the IGB online FLake), so every data source goes through one formula. The Coriolis parameter is set from the lake latitude in every run mode.
 - **Modes**:
