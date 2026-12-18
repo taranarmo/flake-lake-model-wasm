@@ -12,7 +12,7 @@ let appApi = null;
 // Scripts model/index.html loads before app.js, in order.
 const APP_SCRIPTS = [
   'lib/format.js', 'lib/time.js', 'lib/catalog.js', 'lib/chart-scales.js',
-  'lib/forcing-io.js', 'lib/climate.js', 'lib/providers.js', 'ui/geo-picker.js',
+  'lib/forcing-io.js', 'lib/climate.js', 'lib/providers.js', 'lib/permalink.js', 'ui/geo-picker.js',
   'ui/charts.js'
 ];
 
@@ -385,5 +385,40 @@ describe('model/lib modules load standalone under Node', () => {
     const libs = srcs.filter(src => src.startsWith('lib/') || src.startsWith('ui/'));
     assert.deepEqual(libs, APP_SCRIPTS);
     assert.ok(srcs.indexOf('app.js') > srcs.indexOf(APP_SCRIPTS[APP_SCRIPTS.length - 1]));
+  });
+});
+
+describe('shareable links (lib/permalink.js)', () => {
+  const { buildPermalinkQuery, parsePermalink } = require(path.join(ROOT, 'model', 'lib', 'permalink.js'));
+
+  it('round-trips an API-mode link with rounding', () => {
+    const q = buildPermalinkQuery({ mode: 'api', lat: '52.43219', lon: 13.6345678, period: 'pastYear', depth: 4.9, kappa: 1.2, run: true });
+    assert.equal(q, 'mode=api&lat=52.4322&lon=13.6346&period=pastYear&depth=4.9&kappa=1.2&run=1');
+    const link = parsePermalink('?' + q, { periods: ['pastYear', '2024'] });
+    assert.deepEqual(link, { mode: 'api', run: true, lat: 52.4322, lon: 13.6346, depth: 4.9, kappa: 1.2, period: 'pastYear' });
+  });
+
+  it('rejects unknown modes and drops invalid or non-whitelisted values', () => {
+    assert.equal(parsePermalink('?mode=evil'), null);
+    assert.equal(parsePermalink(''), null);
+    const link = parsePermalink('?mode=curated&lake=atlantis&lat=95&lon=10&depth=-3&kappa=abc&period=x',
+      { lakes: ['stechlin'], periods: ['pastYear'] });
+    assert.deepEqual(link, { mode: 'curated', run: false });
+    assert.equal(parsePermalink('?mode=curated&lake=<script>', {}).lake, undefined);
+    // A rejected lake must not fall back to running the default lake
+    assert.equal(parsePermalink('?mode=curated&lake=atlantis&run=1', { lakes: ['stechlin'] }).run, false);
+    assert.equal(parsePermalink('?mode=curated&lake=stechlin&run=1', { lakes: ['stechlin'] }).run, true);
+  });
+
+  it('checks perpetual lakes against their own list', () => {
+    const allowed = { lakes: ['stechlin'], perpetualLakes: ['custom_coords', 'baikal'] };
+    assert.equal(parsePermalink('?mode=perpetual&lake=baikal', allowed).lake, 'baikal');
+    assert.equal(parsePermalink('?mode=perpetual&lake=stechlin', allowed).lake, undefined);
+  });
+
+  it('describes the default app state as an API-mode link', () => {
+    const p = appApi.currentPermalinkParams();
+    assert.equal(p.mode, 'api');
+    assert.ok('depth' in p && 'kappa' in p);
   });
 });

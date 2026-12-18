@@ -34,7 +34,9 @@
     fetchOpenMeteoSeries,
     fetchNasaPowerSeries,
     GeoLocationPicker,
-    createCharts
+    createCharts,
+    buildPermalinkQuery,
+    parsePermalink
   } = globalThis.FLake;
 
   // Instantiate FLakeEngine
@@ -259,6 +261,7 @@
 
     // Simulation Controls
     btnPlay: document.getElementById('btn-play'),
+    btnShare: document.getElementById('btn-share'),
     btnStep: document.getElementById('btn-step'),
     btnDay: document.getElementById('btn-day'),
     btnReset: document.getElementById('btn-reset'),
@@ -2626,6 +2629,105 @@
     });
   }
 
+  // ---------------------------------------------------------------------------------------
+  // Shareable links (model/lib/permalink.js)
+  // ---------------------------------------------------------------------------------------
+
+  /** Link parameters describing the current forcing mode and its inputs. */
+  function currentPermalinkParams() {
+    const mode = state.forcingMode;
+    const p = { mode };
+    if (mode === 'api') {
+      Object.assign(p, {
+        lat: UI.apiLat && UI.apiLat.value,
+        lon: UI.apiLon && UI.apiLon.value,
+        period: UI.apiPeriod && UI.apiPeriod.value,
+        depth: state.lakeDepth,
+        kappa: state.waterClarity
+      });
+    } else if (mode === 'curated') {
+      p.lake = UI.curatedLakeSelect && UI.curatedLakeSelect.value;
+    } else if (mode === 'perpetual') {
+      p.lake = UI.perpetualLakeSelect && UI.perpetualLakeSelect.value;
+      if (p.lake === 'custom_coords') {
+        p.lat = UI.perpetualLatInput && UI.perpetualLatInput.value;
+        p.lon = UI.perpetualLonInput && UI.perpetualLonInput.value;
+      }
+    }
+    return p;
+  }
+
+  function currentPermalinkUrl(run = true) {
+    const query = buildPermalinkQuery({ ...currentPermalinkParams(), run });
+    return `${location.origin}${location.pathname}?${query}`;
+  }
+
+  async function handleShareLink() {
+    const url = currentPermalinkUrl(true);
+    history.replaceState(null, '', url);
+    let copied = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch (_) { /* fall through to the address bar */ }
+    if (UI.btnShare) {
+      const original = UI.btnShare.textContent;
+      UI.btnShare.textContent = copied ? 'Link copied' : 'Link in address bar';
+      setTimeout(() => { UI.btnShare.textContent = original; }, 1800);
+    }
+  }
+
+  function setInputValue(el, value, eventType = 'change') {
+    if (!el || value == null) return;
+    el.value = String(value);
+    el.dispatchEvent(new Event(eventType, { bubbles: true }));
+  }
+
+  /** Restores a forcing mode and its inputs from the URL, and runs it when ?run=1. */
+  function applyPermalink() {
+    if (typeof location === 'undefined') return;
+    const link = parsePermalink(location.search, {
+      lakes: Object.keys(CURATED_BENCHMARKS),
+      perpetualLakes: UI.perpetualLakeSelect ? Array.from(UI.perpetualLakeSelect.options, o => o.value) : null,
+      periods: UI.apiPeriod ? Array.from(UI.apiPeriod.options, o => o.value) : null
+    });
+    if (!link) return;
+
+    const tabs = {
+      api: UI.tabForcingApi, curated: UI.tabForcingCurated, perpetual: UI.tabForcingPerpetual,
+      custom: UI.tabForcingCustom, manual: UI.tabForcingManual
+    };
+    if (tabs[link.mode]) tabs[link.mode].click();
+
+    let runButton = null;
+    if (link.mode === 'api') {
+      if (link.lat != null) {
+        setInputValue(UI.apiLat, link.lat.toFixed(2), 'input');
+        setInputValue(UI.apiLon, link.lon.toFixed(2), 'input');
+      }
+      if (link.period) setInputValue(UI.apiPeriod, link.period);
+      if (link.depth != null) updateLakeDepth(link.depth);
+      if (link.kappa != null) {
+        updateClarityUI(link.kappa);
+        engine.setLakeParameters({ extinWater: link.kappa });
+      }
+      runButton = UI.btnFetchApi;
+    } else if (link.mode === 'curated') {
+      if (link.lake) setInputValue(UI.curatedLakeSelect, link.lake);
+      runButton = UI.btnLoadCurated;
+    } else if (link.mode === 'perpetual') {
+      if (link.lake) setInputValue(UI.perpetualLakeSelect, link.lake);
+      if (link.lake === 'custom_coords' && link.lat != null) {
+        setInputValue(UI.perpetualLatInput, link.lat.toFixed(2));
+        setInputValue(UI.perpetualLonInput, link.lon.toFixed(2));
+      }
+      runButton = UI.btnRunPerpetual;
+    }
+    if (link.run && runButton) runButton.click();
+  }
+
   async function start() {
     try {
       UI.clockText.textContent = 'Initializing WASM Engine...';
@@ -2740,6 +2842,9 @@
         console.warn('Background preload of climatology harmonics failed:', err);
       });
 
+      if (UI.btnShare) UI.btnShare.addEventListener('click', handleShareLink);
+      applyPermalink();
+
       requestAnimationFrame(animationLoop);
     } catch (err) {
       console.error("Failed to start FLake simulation:", err);
@@ -2752,6 +2857,7 @@
     globalThis.__FLAKE_TEST_HOOK__({
       escapeHtml,
       getClarityInfo,
+      currentPermalinkParams,
       getSimulatedDateString,
       getHydrologicalYearDates,
       interpolateHarmonics,
