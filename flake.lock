@@ -8,11 +8,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797628997,
-        "narHash": "sha256-Fi3jA/Fq+61ynLNGwDQxbKEPJHKQY4a4FhTwCdg+zRg=",
+        "lastModified": 1797631283,
+        "narHash": "sha256-S+uuzRh2nwH8k4oEVjpDZ7uyF1TcEdr89y38hx3/vow=",
         "owner": "taranarmo",
         "repo": "flake-lake-model",
-        "rev": "b1fe1a58554150046bb4643c6fcbc5864bbc991e",
+        "rev": "2a7dc0c307ec9247d424dc464b7c3ccb43931125",
         "type": "github"
       },
       "original": {
