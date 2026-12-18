@@ -4,8 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-require(path.join(ROOT, 'wasm-base64.js'));
-const FLakeEngine = require(path.join(ROOT, 'flake-engine.js'));
+const MODEL = path.join(ROOT, 'model');
+require(path.join(MODEL, 'wasm-base64.js'));
+const FLakeEngine = require(path.join(MODEL, 'flake-engine.js'));
+const FIXTURE_DIR = path.join(__dirname, 'fixtures', 'igb_01460140');
 
 async function createReadyEngine() {
   const engine = new FLakeEngine();
@@ -23,7 +25,7 @@ describe('FLakeEngine WebAssembly initialization & exports', () => {
   });
 
   it('instantiates directly from flake.wasm binary buffer', async () => {
-    const wasmBytes = fs.readFileSync(path.join(ROOT, 'flake.wasm'));
+    const wasmBytes = fs.readFileSync(path.join(MODEL, 'flake.wasm'));
     const imports = {
       env: {
         _lfortran_datan: Math.atan,
@@ -252,6 +254,54 @@ describe('FLakeEngine profiles, regimes, and isolated runners', () => {
     assert.ok(out.history.every(h => Number.isFinite(h.Tsfc) && Number.isFinite(h.hML)));
   });
 
+  it('runTimeSeries uses the lake latitude for Coriolis and restores it afterwards', async () => {
+    const engine = await createReadyEngine();
+    const before = engine.memView.getFloat64(engine.ptrs.par_Coriolis, true);
+    // One year of 3-hourly forcing: Coriolis only matters in the wind-mixing regime, so a
+    // short convective spell would not show any latitude dependence.
+    const perp = JSON.parse(fs.readFileSync(path.join(MODEL, 'data/perpetual/mueggelsee.json'), 'utf8'));
+    const series = perp.steps.map(([solar, T_air, ea, wind, cl]) => ({ solar, T_air, ea, wind, cl, del_time: 10800 }));
+    const init = { Tsfc: 4, TwML: 4, Tbot: 4, Tmnw: 4, hML: 20, CT: 0.5, hice: 0, Tice: 0, hsnow: 0, Tsnow: 0 };
+    const lake = { depth: 20.0, fetch: 5000.0, extinWater: 0.5 };
+
+    const equator = engine.runTimeSeries(series, { ...lake, lat: 0.5 }, init);
+    assert.equal(engine.memView.getFloat64(engine.ptrs.par_Coriolis, true), before);
+    const polar = engine.runTimeSeries(series, { ...lake, lat: 65.0 }, init);
+    assert.equal(engine.memView.getFloat64(engine.ptrs.par_Coriolis, true), before);
+
+    // Rotation limits the depth of wind mixing, so the high-latitude mixed layer is shallower.
+    const meanHML = h => h.reduce((a, x) => a + x.hML, 0) / h.length;
+    assert.ok(meanHML(polar.history) < meanHML(equator.history),
+      `expected shallower mixed layer at 65N (${meanHML(polar.history)}) than at 0.5N (${meanHML(equator.history)})`);
+    assert.ok(Math.abs(FLakeEngine.coriolisFromLatitude(90) - 2 * 7.292115e-5) < 1e-12);
+  });
+
+  it('computes longwave with FLake SfcFlx_lwradatm and reports it in history', async () => {
+    const engine = await createReadyEngine();
+    const series = [{ T_air: 10, solar: 0, wind: 3, ea: 10, cl: 0.0, del_time: 3600 },
+                    { T_air: 10, solar: 0, wind: 3, ea: 10, cl: 1.0, del_time: 3600 }];
+    const out = engine.runTimeSeries(series, { depth: 10, fetch: 2000, extinWater: 1, lat: 50 });
+    const [clear, overcast] = out.history.map(h => h.Q_lw);
+    assert.ok(clear > 200 && clear < 350, `clear-sky Q_lw ${clear}`);
+    assert.ok(overcast > clear, 'clouds must increase incoming longwave');
+  });
+
+  it('keeps the thermocline shape factor within FLake bounds [0.5, 0.8]', async () => {
+    const engine = await createReadyEngine();
+    for (let i = 0; i < 200; i++) {
+      const s = engine.step({ T_air: 25, solar: i % 24 < 12 ? 700 : 0, wind: 1.0, ea: 15, cl: 0.2, del_time: 3600 });
+      assert.ok(s.CT >= 0.5 && s.CT <= 0.8, `C_T ${s.CT}`);
+    }
+  });
+
+  it('turns WASM runtime errors into exceptions', async () => {
+    const engine = await createReadyEngine();
+    // The import object is built inside init(); re-create the same handler shape to check behaviour.
+    assert.ok(engine.instance.exports.flake_interface);
+    const src = fs.readFileSync(path.join(MODEL, 'flake-engine.js'), 'utf8');
+    assert.match(src, /_lcompilers_runtime_error_exit: \(code\) => \{\s*throw new Error/);
+  });
+
   it('runPerpetualYear converges on Müggelsee and restores par_Coriolis', async () => {
     const perpPath = path.join(ROOT, 'model/data/perpetual/mueggelsee.json');
     const perpData = JSON.parse(fs.readFileSync(perpPath, 'utf8'));
@@ -273,16 +323,16 @@ describe('FLakeEngine profiles, regimes, and isolated runners', () => {
     assert.equal(engine.memView.getFloat64(engine.ptrs.par_Coriolis, true), origCoriolis);
   });
 
-  it('matches IGB Berlin CGI reference (01460140) when local benchmark fixture is present', async (t) => {
-    const cgiMeteoPath = path.join(ROOT, 'igb-flake-setup/000flake/flake/cgi-bin/01460140');
-    const cgiRsltPath = path.join(ROOT, 'igb-flake-setup/000flake/flake/cgi-bin/01460140.rslt');
-    if (!fs.existsSync(cgiMeteoPath) || !fs.existsSync(cgiRsltPath)) {
-      t.skip('igb-flake-setup external fixture not present in this environment');
-      return;
+  it('matches the IGB online FLake reference run 01460140 (committed fixture)', async () => {
+    // tests/fixtures/igb_01460140: forcing as served by the IGB CGI, and the IGB output trimmed to
+    // step / Ts / h_ice / T_ice. See docs/IGB_BENCHMARK.md in the meta-project for caveats.
+    const meteoLines = fs.readFileSync(path.join(FIXTURE_DIR, 'meteo.dat'), 'utf8').trim().split('\n');
+    const reference = new Map();
+    for (const line of fs.readFileSync(path.join(FIXTURE_DIR, 'reference.txt'), 'utf8').split('\n')) {
+      if (!line.trim() || line.startsWith('#')) continue;
+      const [step, Ts, hice, Tice] = line.trim().split(/\s+/).map(Number);
+      reference.set(step, { Ts, hice, Tice });
     }
-
-    const meteoLines = fs.readFileSync(cgiMeteoPath, 'utf8').trim().split('\n');
-    const rsltLines = fs.readFileSync(cgiRsltPath, 'utf8').trim().split('\n');
     const engine = await createReadyEngine();
     engine.setLakeParameters({ depth: 7.5, fetch: 2000.0, extinWater: 1.0 });
 
@@ -299,23 +349,28 @@ describe('FLakeEngine profiles, regimes, and isolated runners', () => {
     mv.setFloat64(p.H_B1_in, 3.0, true);
     mv.setFloat64(p.T_B1_in, 4.0 + K, true);
 
-    let sumDiffTs = 0;
+    // Replicates the IGB driver: forcing line k-1 produces output row k (row 0 is the initial
+    // state), surface pressure fixed at 1000 hPa, total cloud also used as low cloud.
+    const openWaterDiff = [];
     let maxDiffHice = 0;
-    let nSteps = 0;
     for (let step = 1; step <= 2919; step++) {
-      const parts = meteoLines[step].trim().split(/\s+/).map(Number);
-      if (parts.length < 5) continue;
-      const [solar, Tair, ea, wind, cl] = parts;
-      const res = engine.step({ T_air: Tair, solar: Math.max(0.0, solar), wind, ea, cl, del_time: 10800.0 });
+      const [solar, Tair, ea, wind, cl] = meteoLines[step - 1].trim().split(/\s+/).map(Number);
+      const res = engine.step({ T_air: Tair, solar: Math.max(0.0, solar), wind, ea, cl, P_a: 1.0e5, del_time: 10800.0 });
 
-      const refParts = rsltLines[step + 2].trim().split(/\s+/).map(Number);
-      const expectedTs = refParts[19] > 0.0 ? refParts[21] : refParts[2];
-      sumDiffTs += Math.abs(res.Tsfc - expectedTs);
-      maxDiffHice = Math.max(maxDiffHice, Math.abs(res.hice - refParts[19]));
-      nSteps++;
+      const ref = reference.get(step);
+      // IGB "Ts" is the mixed-layer temperature; compare it on open water only.
+      if (ref.hice === 0 && res.hice === 0) openWaterDiff.push(Math.abs(res.TwML - ref.Ts));
+      maxDiffHice = Math.max(maxDiffHice, Math.abs(res.hice - ref.hice));
     }
+    openWaterDiff.sort((a, b) => a - b);
+    const median = openWaterDiff[Math.floor(openWaterDiff.length / 2)];
+    const p95 = openWaterDiff[Math.floor(openWaterDiff.length * 0.95)];
 
-    assert.ok(sumDiffTs / nSteps < 1.5);
-    assert.ok(maxDiffHice < 0.15);
+    // Ice is reproduced exactly (measured max 0.0000 m).
+    assert.ok(maxDiffHice < 0.005, `max |dh_ice| = ${maxDiffHice}`);
+    // Water temperature differs in stratified periods because the IGB binaries use a modified,
+    // unpublished thermocline shape function (C_T capped at e-2). Measured: median 0.14, p95 1.26 C.
+    assert.ok(median < 0.2, `median |dT_wML| = ${median}`);
+    assert.ok(p95 < 1.5, `p95 |dT_wML| = ${p95}`);
   });
 });

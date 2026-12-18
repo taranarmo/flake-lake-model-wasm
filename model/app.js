@@ -6,8 +6,42 @@
 (function () {
   'use strict';
 
+  // Helpers and catalogs from model/lib/*.js and model/ui/*.js (loaded before this file).
+  const {
+    escapeHtml,
+    getClarityInfo,
+    MONTHS,
+    DAYS_IN_MONTHS,
+    isLeapYear,
+    getSimulatedDateString,
+    getHydrologicalYearDates,
+    CURATED_BENCHMARKS,
+    PERPETUAL_BENCHMARKS,
+    LAKE_PRESETS,
+    FORCING_MODE_INFO,
+    getDepthTickInterval,
+    getIceAxisScale,
+    parseMeteorologicalText,
+    detectCloudScale,
+    CUSTOM_STEP_LABELS,
+    detectCustomTimestep,
+    assignCustomStepTiming,
+    fillForcingGaps,
+    interpolateHarmonics,
+    mulberry32,
+    generateHarmonicPerpetualSeries,
+    generateSynopticClimateSeries,
+    fetchOpenMeteoSeries,
+    fetchNasaPowerSeries,
+    GeoLocationPicker
+  } = globalThis.FLake;
+
   // Instantiate FLakeEngine
   const engine = new FLakeEngine();
+
+  // Wind fetch used when the lake's own fetch is unknown (API and uploaded-file runs).
+  // Matches the IGB online FLake default.
+  const DEFAULT_FETCH_M = 2000.0;
 
   // Application State
   const state = {
@@ -38,77 +72,15 @@
     lakeDepth: 12.0,
     waterClarity: 1.0,
 
-    // Time series history buffer (up to 8760 hours)
+    // Time series history buffer (up to one leap year of hourly steps)
     history: [],
-    maxHistoryLength: 8760,
+    maxHistoryLength: 8784,
 
     // Latest direct calculation result
     lastCalcResult: null,
     hoverHistoryIndex: null
   };
 
-  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const DAYS_IN_MONTHS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-
-  function escapeHtml(str) {
-    if (str == null) return '';
-    return String(str).replace(/[&<>"']/g, c => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;'
-    }[c]));
-  }
-
-  function getClarityInfo(kappa) {
-    const k = Math.max(0.01, kappa);
-    const secchi = 1.7 / k;
-    const euphotic = 4.6 / k;
-    let badge = '';
-    let badgeClass = '';
-    let desc = '';
-    let examples = '';
-
-    if (k <= 0.25) {
-      badge = 'Ultra-Oligotrophic';
-      badgeClass = 'clarity-ultra-clear';
-      desc = 'Extremely clear waters with minimal nutrients/plankton. Shortwave solar radiation penetrates deeply into the hypolimnion, creating deep summer thermoclines.';
-      examples = 'Lake Superior, Lake Tahoe, Crater Lake, Lake Baikal';
-    } else if (k <= 0.50) {
-      badge = 'Oligotrophic (Clear)';
-      badgeClass = 'clarity-oligotrophic';
-      desc = 'High clarity and low productivity. Solar heating is distributed across several meters, delaying rapid surface warming.';
-      examples = 'Lake Stechlin, Lake Geneva, Lake Annecy';
-    } else if (k <= 0.90) {
-      badge = 'Mesotrophic (Moderate)';
-      badgeClass = 'clarity-mesotrophic';
-      desc = 'Moderate clarity and balanced nutrient levels; standard temperate lake conditions with intermediate light attenuation.';
-      examples = 'Lake Müggelsee, Lake Constance / Bodensee';
-    } else if (k <= 1.60) {
-      badge = 'Eutrophic (Productive)';
-      badgeClass = 'clarity-eutrophic';
-      desc = 'Nutrient-rich with elevated phytoplankton biomass. High light extinction concentrates heat in the upper 1–2 meters, promoting warm shallow epilimnia.';
-      examples = 'Lake Heiligensee, Lake Balaton';
-    } else {
-      badge = 'Dystrophic / Turbid';
-      badgeClass = 'clarity-turbid';
-      desc = 'Severe light attenuation from high suspended sediments or humic dissolved organic matter (brown water). Very shallow mixed layers and steep thermal gradients.';
-      examples = 'Lake Victoria (inshore), peatland humic lakes';
-    }
-
-    const secchiStr = secchi >= 10 ? secchi.toFixed(0) : (secchi >= 1 ? secchi.toFixed(1) : secchi.toFixed(2));
-    const euphoticStr = euphotic >= 10 ? euphotic.toFixed(0) : (euphotic >= 1 ? euphotic.toFixed(1) : euphotic.toFixed(2));
-
-    return {
-      secchi: secchiStr,
-      euphotic: euphoticStr,
-      badge,
-      badgeClass,
-      desc,
-      examples
-    };
-  }
 
   function updateClarityUI(clarity, updateInput = true, updateSlider = true) {
     if (clarity == null || isNaN(clarity)) return;
@@ -161,978 +133,7 @@
       }
     }
   }
-  const CURATED_BENCHMARKS = {
-    heiligensee: {
-      id: 'heiligensee',
-      name: 'Heiligensee',
-      location: 'Berlin, Germany',
-      regime: 'Polymictic (Shallow)',
-      regimeShort: 'Polymictic',
-      regimeColor: '#0284c7',
-      depth: 4.5,
-      fetch: 2000,
-      clarity: 1.5,
-      lat: 52.6,
-      description: 'Small polymictic urban lake in Berlin with frequent mixing and winter ice cover.',
-      source: 'DWD Potsdam Station (1980)',
-      file: 'heiligensee.json'
-    },
-    mueggelsee: {
-      id: 'mueggelsee',
-      name: 'Müggelsee',
-      location: 'Berlin, Germany',
-      regime: 'Polymictic (Shallow)',
-      regimeShort: 'Polymictic',
-      regimeColor: '#0284c7',
-      depth: 4.9,
-      fetch: 2500,
-      clarity: 1.2,
-      lat: 52.43,
-      description: "Berlin's largest lake: shallow, wind-exposed polymictic basin with intermittent stratification.",
-      source: 'DWD Potsdam Station (1980)',
-      file: 'mueggelsee.json'
-    },
-    stechlin: {
-      id: 'stechlin',
-      name: 'Stechlinsee',
-      location: 'Brandenburg, Germany',
-      regime: 'Dimictic (Deep, Stratified)',
-      regimeShort: 'Dimictic',
-      regimeColor: '#7c3aed',
-      depth: 22.8,
-      fetch: 4000,
-      clarity: 0.3,
-      lat: 53.15,
-      description: 'Deep oligotrophic clear-water lake with strong summer thermal stratification and hypolimnion near 4°C.',
-      source: 'IGB Stechlin Station (1994)',
-      file: 'stechlin.json'
-    },
-    geneva: {
-      id: 'geneva',
-      name: 'Lake Geneva / Lac Léman',
-      location: 'Switzerland / France',
-      regime: 'Warm Monomictic (Deep Sub-Alpine)',
-      regimeShort: 'Monomictic',
-      regimeColor: '#d97706',
-      depth: 40.0,
-      fetch: 15000,
-      clarity: 0.4,
-      lat: 46.45,
-      description: 'Deep sub-alpine lake that stratifies intensely in summer and mixes only in winter without freezing.',
-      source: 'ERA5 Reanalysis (2024)',
-      file: 'geneva.json'
-    },
-    baikal: {
-      id: 'baikal',
-      name: 'Lake Baikal',
-      location: 'Siberia, Russia',
-      regime: 'Cold Dimictic / Ice-Covered (Rift Lake)',
-      regimeShort: 'Cold / Ice',
-      regimeColor: '#0891b2',
-      depth: 744.0,
-      fetch: 25000,
-      clarity: 0.2,
-      lat: 53.5,
-      description: "World's deepest freshwater rift lake (mean depth 744m, max depth 1642m). Depth is fully customizable.",
-      source: 'ERA5 Reanalysis (2024)',
-      file: 'baikal.json'
-    },
-    constance: {
-      id: 'constance',
-      name: 'Lake Constance / Bodensee',
-      location: 'Germany / Switzerland / Austria',
-      regime: 'Warm Monomictic (Deep Pre-Alpine)',
-      regimeShort: 'Monomictic',
-      regimeColor: '#2563eb',
-      depth: 45.0,
-      fetch: 15000,
-      clarity: 0.5,
-      lat: 47.63,
-      description: 'Large sub-alpine lake that stratifies intensely in summer and mixes throughout winter with rare freezing events.',
-      source: 'ERA5 Reanalysis (2024)',
-      file: 'constance.json'
-    },
-    superior: {
-      id: 'superior',
-      name: 'Lake Superior',
-      location: 'USA / Canada',
-      regime: 'Cold Dimictic (Laurentian Great Lake)',
-      regimeShort: 'Cold Dimictic',
-      regimeColor: '#0284c7',
-      depth: 50.0,
-      fetch: 35000,
-      clarity: 0.25,
-      lat: 47.70,
-      description: 'Largest freshwater lake by surface area, displaying strong spring thermal bars and winter ice dynamics.',
-      source: 'ERA5 Reanalysis (2024)',
-      file: 'superior.json'
-    },
-    tahoe: {
-      id: 'tahoe',
-      name: 'Lake Tahoe',
-      location: 'California / Nevada, USA',
-      regime: 'Ultra-Oligotrophic Monomictic (Subalpine)',
-      regimeShort: 'Deep Alpine',
-      regimeColor: '#4f46e5',
-      depth: 50.0,
-      fetch: 18000,
-      clarity: 0.15,
-      lat: 39.09,
-      description: 'Renowned for exceptional optical clarity and immense thermal volume; does not freeze in winter.',
-      source: 'ERA5 Reanalysis (2024)',
-      file: 'tahoe.json'
-    },
-    victoria: {
-      id: 'victoria',
-      name: 'Lake Victoria',
-      location: 'Uganda / Kenya / Tanzania',
-      regime: 'Tropical Monomictic / Polymictic (Equatorial)',
-      regimeShort: 'Tropical',
-      regimeColor: '#d97706',
-      depth: 40.0,
-      fetch: 30000,
-      clarity: 1.0,
-      lat: -1.00,
-      description: 'Largest tropical freshwater lake; experiences minimal seasonal solar variance with stratification governed by monsoonal wind patterns.',
-      source: 'ERA5 Reanalysis (2024)',
-      file: 'victoria.json'
-    },
-    ladoga: {
-      id: 'ladoga',
-      name: 'Lake Ladoga',
-      location: 'Northwestern Russia',
-      regime: 'Subarctic Dimictic (Boreal)',
-      regimeShort: 'Cold / Ice',
-      regimeColor: '#0891b2',
-      depth: 51.0,
-      fetch: 30000,
-      clarity: 0.6,
-      lat: 61.00,
-      description: 'Largest lake in Europe by surface area, characterized by persistent seasonal ice cover and pronounced spring inverse stratification.',
-      source: 'ERA5 Reanalysis (2024)',
-      file: 'ladoga.json'
-    },
-    balaton: {
-      id: 'balaton',
-      name: 'Lake Balaton',
-      location: 'Hungary',
-      regime: 'Shallow Polymictic (Steppe Lake)',
-      regimeShort: 'Polymictic',
-      regimeColor: '#059669',
-      depth: 3.2,
-      fetch: 12000,
-      clarity: 1.8,
-      lat: 46.85,
-      description: 'Largest lake in Central Europe; highly turbulent shallow basin that responds almost instantaneously to atmospheric forcing.',
-      source: 'ERA5 Reanalysis (2024)',
-      file: 'balaton.json'
-    }
-  };
 
-  const PERPETUAL_BENCHMARKS = {
-    mueggelsee: {
-      id: 'mueggelsee',
-      name: 'Lake Müggelsee / Stechlin',
-      location: 'Brandenburg, Germany',
-      regime: 'Dimictic',
-      depth: 7.5,
-      fetch: 2000.0,
-      clarity: 1.0,
-      lat: 52.0,
-      file: 'mueggelsee.json',
-      meanTair: 11.6,
-      description: 'Temperate polymictic/dimictic lake in Brandenburg, Germany. Historical FLake calibration and validation benchmark.'
-    },
-    sakhalin_reference: {
-      id: 'sakhalin_reference',
-      name: 'Sakhalin Reference Lake',
-      location: 'Far East, Russia',
-      regime: 'Dimictic',
-      depth: 7.5,
-      fetch: 2000.0,
-      clarity: 1.0,
-      lat: 49.0,
-      file: 'sakhalin_reference.json',
-      meanTair: 3.2,
-      description: 'Historical ground truth benchmark lake from IGB Berlin CGI FLAKEweb.exe validation suite.'
-    },
-    ladoga: {
-      id: 'ladoga',
-      name: 'Lake Ladoga',
-      location: 'Northwestern Russia',
-      regime: 'Dimictic',
-      depth: 51.0,
-      fetch: 80000.0,
-      clarity: 0.5,
-      lat: 60.0,
-      file: 'ladoga.json',
-      meanTair: 5.4,
-      description: 'Largest freshwater lake in Europe with extensive seasonal ice cover and deep hypolimnion.'
-    },
-    superior: {
-      id: 'superior',
-      name: 'Lake Superior',
-      location: 'USA / Canada',
-      regime: 'Oligomictic / Dimictic',
-      depth: 147.0,
-      fetch: 100000.0,
-      clarity: 0.25,
-      lat: 48.0,
-      file: 'superior.json',
-      meanTair: 5.8,
-      description: 'Deepest and coldest of the North American Great Lakes with vast thermal inertia.'
-    },
-    geneva: {
-      id: 'geneva',
-      name: 'Lake Geneva / Constance',
-      location: 'Switzerland / France',
-      regime: 'Warm Monomictic',
-      depth: 154.0,
-      fetch: 15000.0,
-      clarity: 0.4,
-      lat: 46.0,
-      file: 'geneva.json',
-      meanTair: 11.4,
-      description: 'Deep sub-alpine lake that remains ice-free year-round and circulates in winter.'
-    },
-    baikal: {
-      id: 'baikal',
-      name: 'Lake Baikal',
-      location: 'Siberia, Russia',
-      regime: 'Dimictic',
-      depth: 200.0,
-      fetch: 50000.0,
-      clarity: 0.2,
-      lat: 53.0,
-      file: 'baikal.json',
-      meanTair: 0.8,
-      description: 'Deepest ancient lake in the world; freezes December to May with crystal-clear ice cover.'
-    },
-    victoria: {
-      id: 'victoria',
-      name: 'Lake Victoria',
-      location: 'Uganda / Kenya / Tanzania',
-      regime: 'Warm Monomictic / Oligomictic',
-      depth: 40.0,
-      fetch: 60000.0,
-      clarity: 1.2,
-      lat: -1.0,
-      file: 'victoria.json',
-      meanTair: 23.4,
-      description: 'Tropical African Great Lake; warm year-round with seasonal wind-driven mixing.'
-    },
-    tahoe: {
-      id: 'tahoe',
-      name: 'Lake Tahoe',
-      location: 'Sierra Nevada, USA',
-      regime: 'Warm Monomictic',
-      depth: 300.0,
-      fetch: 18000.0,
-      clarity: 0.15,
-      lat: 39.0,
-      file: 'tahoe.json',
-      meanTair: 9.8,
-      description: 'Deep, ultra-oligotrophic alpine lake; never completely freezes.'
-    },
-    titicaca: {
-      id: 'titicaca',
-      name: 'Lake Titicaca',
-      location: 'Bolivia / Peru',
-      regime: 'Warm Monomictic',
-      depth: 107.0,
-      fetch: 30000.0,
-      clarity: 0.3,
-      lat: -16.0,
-      file: 'titicaca.json',
-      meanTair: 9.2,
-      description: 'High-altitude tropical lake at 3,812 m elevation with intense year-round solar forcing.'
-    },
-    chad: {
-      id: 'chad',
-      name: 'Lake Chad',
-      location: 'Chad / Nigeria',
-      regime: 'Polymictic',
-      depth: 4.0,
-      fetch: 5000.0,
-      clarity: 2.5,
-      lat: 12.0,
-      file: 'chad.json',
-      meanTair: 27.8,
-      description: 'Shallow, endorheic lake in the Sahel with frequent diurnal mixing and wind stirring.'
-    },
-    arctic_tundra: {
-      id: 'arctic_tundra',
-      name: 'Pechora Tundra Lake',
-      location: 'Russian Arctic',
-      regime: 'Cold Monomictic / Dimictic',
-      depth: 5.0,
-      fetch: 3000.0,
-      clarity: 1.0,
-      lat: 68.0,
-      file: 'arctic_tundra.json',
-      meanTair: -2.8,
-      description: 'High-latitude tundra lake with 8+ months of thick winter ice cover.'
-    },
-    mediterranean: {
-      id: 'mediterranean',
-      name: 'North African Lake',
-      location: 'Morocco / Mediterranean',
-      regime: 'Warm Monomictic',
-      depth: 12.0,
-      fetch: 4000.0,
-      clarity: 1.2,
-      lat: 34.0,
-      file: 'mediterranean.json',
-      meanTair: 18.2,
-      description: 'Warm Mediterranean climate lake with hot dry summers and mild winters.'
-    }
-  };
-
-  const LAKE_PRESETS = {
-    mueggelsee: { name: 'Müggelsee, Berlin', lat: 52.43, lon: 13.63, depth: 4.9, clarity: 1.2 },
-    heiligensee: { name: 'Heiligensee, Berlin', lat: 52.60, lon: 13.22, depth: 4.5, clarity: 1.5 },
-    stechlin: { name: 'Stechlinsee, Brandenburg', lat: 53.15, lon: 13.03, depth: 22.8, clarity: 0.3 },
-    geneva: { name: 'Lake Geneva / Léman', lat: 46.45, lon: 6.60, depth: 40.0, clarity: 0.4 },
-    constance: { name: 'Lake Constance / Bodensee', lat: 47.63, lon: 9.38, depth: 45.0, clarity: 0.5 },
-    superior: { name: 'Lake Superior', lat: 47.70, lon: -87.50, depth: 50.0, clarity: 0.25 },
-    baikal: { name: 'Lake Baikal', lat: 53.50, lon: 108.20, depth: 744.0, clarity: 0.2 },
-    tahoe: { name: 'Lake Tahoe', lat: 39.09, lon: -120.03, depth: 50.0, clarity: 0.15 },
-    victoria: { name: 'Lake Victoria', lat: -1.00, lon: 33.00, depth: 40.0, clarity: 1.0 },
-    ladoga: { name: 'Lake Ladoga', lat: 61.00, lon: 31.50, depth: 51.0, clarity: 0.6 },
-    balaton: { name: 'Lake Balaton', lat: 46.85, lon: 17.75, depth: 3.2, clarity: 1.8 }
-  };
-
-  /**
-   * GeoLocationPicker
-   * 100% self-hosted, offline HTML5 Canvas vector map component.
-   * Renders Natural Earth landmasses, major lakes, country borders,
-   * lake presets, and target selection pin with pan/zoom.
-   * Zero external API keys or tile network requests.
-   */
-  class GeoLocationPicker {
-    constructor(options = {}) {
-      this.canvas = options.canvas || document.getElementById('geo-picker-canvas');
-      this.coordsDisplay = options.coordsDisplay || document.getElementById('geo-map-cursor-coords');
-      this.tooltip = options.tooltip || document.getElementById('geo-map-tooltip');
-      this.onLocationChange = options.onLocationChange || null;
-      this.onPresetSelect = options.onPresetSelect || null;
-
-      this.targetLat = typeof options.initialLat === 'number' ? options.initialLat : 52.43;
-      this.targetLon = typeof options.initialLon === 'number' ? options.initialLon : 13.63;
-
-      this.centerLat = this.targetLat;
-      this.centerLon = this.targetLon;
-      this.zoom = 1.0;
-
-      this.isDragging = false;
-      this.dragMode = 'pan'; // 'pan' | 'target'
-      this.lastMouseX = 0;
-      this.lastMouseY = 0;
-      this.pulsePhase = 0;
-
-      this.ctx = null;
-      this.geoData = null;
-      this.isInitialized = false;
-      this._animFrame = null;
-    }
-
-    init() {
-      if (!this.canvas) return;
-      this.ctx = this.canvas.getContext('2d');
-      this.geoData = (typeof window !== 'undefined' && window.FLAKE_WORLD_GEO) ? window.FLAKE_WORLD_GEO : null;
-
-      this._bindEvents();
-      this.render();
-      this._startPulseAnimation();
-
-      if (window.ResizeObserver && this.canvas.parentElement) {
-        const ro = new ResizeObserver(() => {
-          this.render();
-        });
-        ro.observe(this.canvas.parentElement);
-      }
-
-      this.isInitialized = true;
-    }
-
-    _bindEvents() {
-      const c = this.canvas;
-
-      c.addEventListener('mousedown', (e) => this._onMouseDown(e));
-      window.addEventListener('mousemove', (e) => this._onMouseMove(e));
-      window.addEventListener('mouseup', (e) => this._onMouseUp(e));
-      c.addEventListener('wheel', (e) => this._onWheel(e), { passive: false });
-      c.addEventListener('mouseleave', () => {
-        if (this.tooltip) this.tooltip.style.display = 'none';
-      });
-
-      // Touch support
-      let lastTouchDist = 0;
-      c.addEventListener('touchstart', (e) => {
-        if (e.touches.length === 1) {
-          const rect = c.getBoundingClientRect();
-          const t = e.touches[0];
-          this._startDrag(t.clientX - rect.left, t.clientY - rect.top);
-        } else if (e.touches.length === 2) {
-          lastTouchDist = Math.hypot(
-            e.touches[0].clientX - e.touches[1].clientX,
-            e.touches[0].clientY - e.touches[1].clientY
-          );
-        }
-      }, { passive: true });
-
-      c.addEventListener('touchmove', (e) => {
-        const rect = c.getBoundingClientRect();
-        if (e.touches.length === 1 && this.isDragging) {
-          const t = e.touches[0];
-          this._dragMove(t.clientX - rect.left, t.clientY - rect.top);
-        } else if (e.touches.length === 2 && lastTouchDist > 0) {
-          const dist = Math.hypot(
-            e.touches[0].clientX - e.touches[1].clientX,
-            e.touches[0].clientY - e.touches[1].clientY
-          );
-          const factor = dist / lastTouchDist;
-          this.zoom = Math.max(1.0, Math.min(15.0, this.zoom * factor));
-          lastTouchDist = dist;
-          this.render();
-        }
-      }, { passive: true });
-
-      c.addEventListener('touchend', () => {
-        this._endDrag();
-        lastTouchDist = 0;
-      });
-    }
-
-    _startDrag(mouseX, mouseY) {
-      this.lastMouseX = mouseX;
-      this.lastMouseY = mouseY;
-      this.isDragging = true;
-
-      // Check if clicking preset lake
-      const presetHit = this._hitTestPreset(mouseX, mouseY);
-      if (presetHit) {
-        this.isDragging = false;
-        this.setCoordinates(presetHit.lake.lat, presetHit.lake.lon, true);
-        if (this.onPresetSelect) this.onPresetSelect(presetHit.key, presetHit.lake);
-        return;
-      }
-
-      // Check if clicking target pin
-      const targetScreen = this._coordsToScreen(this.targetLon, this.targetLat);
-      if (targetScreen && Math.hypot(targetScreen.x - mouseX, targetScreen.y - mouseY) < 14) {
-        this.dragMode = 'target';
-        this.canvas.style.cursor = 'grabbing';
-      } else {
-        this.dragMode = 'pan';
-        this.canvas.style.cursor = 'grabbing';
-        this._dragStartX = mouseX;
-        this._dragStartY = mouseY;
-      }
-    }
-
-    _dragMove(mouseX, mouseY) {
-      if (!this.isDragging) return;
-
-      const rect = this.canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
-      const baseWorldW = Math.max(w, h * 2);
-      const worldW = baseWorldW * this.zoom;
-      const worldH = worldW / 2;
-
-      if (this.dragMode === 'target') {
-        const geo = this._screenToCoords(mouseX, mouseY);
-        this.targetLon = geo.lon;
-        this.targetLat = geo.lat;
-        this.render();
-        if (this.onLocationChange) this.onLocationChange(this.targetLat, this.targetLon);
-      } else {
-        const dx = mouseX - this.lastMouseX;
-        const dy = mouseY - this.lastMouseY;
-        this.centerLon -= (dx / worldW) * 360;
-        this.centerLat += (dy / worldH) * 180;
-        this._clampCenter();
-        this.render();
-      }
-
-      this.lastMouseX = mouseX;
-      this.lastMouseY = mouseY;
-    }
-
-    _endDrag() {
-      if (!this.isDragging) return;
-
-      if (this.dragMode === 'pan' && typeof this._dragStartX === 'number') {
-        const dist = Math.hypot(this.lastMouseX - this._dragStartX, this.lastMouseY - this._dragStartY);
-        if (dist < 5) {
-          const geo = this._screenToCoords(this.lastMouseX, this.lastMouseY);
-          this.targetLon = geo.lon;
-          this.targetLat = geo.lat;
-          this.render();
-          if (this.onLocationChange) this.onLocationChange(this.targetLat, this.targetLon);
-        }
-      }
-
-      this.isDragging = false;
-      this.canvas.style.cursor = 'crosshair';
-    }
-
-    _onMouseDown(e) {
-      const rect = this.canvas.getBoundingClientRect();
-      this._startDrag(e.clientX - rect.left, e.clientY - rect.top);
-    }
-
-    _onMouseMove(e) {
-      const rect = this.canvas.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const mouseY = e.clientY - rect.top;
-
-      if (this.isDragging) {
-        this._dragMove(mouseX, mouseY);
-        return;
-      }
-
-      if (mouseX >= 0 && mouseX <= rect.width && mouseY >= 0 && mouseY <= rect.height) {
-        const geo = this._screenToCoords(mouseX, mouseY);
-        if (this.coordsDisplay) {
-          const latStr = Math.abs(geo.lat).toFixed(2) + '°' + (geo.lat >= 0 ? 'N' : 'S');
-          const lonStr = Math.abs(geo.lon).toFixed(2) + '°' + (geo.lon >= 0 ? 'E' : 'W');
-          this.coordsDisplay.textContent = `${latStr}, ${lonStr}`;
-        }
-
-        const hit = this._hitTestPreset(mouseX, mouseY);
-        if (hit) {
-          this.canvas.style.cursor = 'pointer';
-          if (this.tooltip) {
-            this.tooltip.innerHTML = `<b>${hit.lake.name}</b><br>${hit.lake.lat.toFixed(2)}°N, ${hit.lake.lon.toFixed(2)}°E • Depth: ${hit.lake.depth}m`;
-            this.tooltip.style.left = `${mouseX}px`;
-            this.tooltip.style.top = `${mouseY}px`;
-            this.tooltip.style.display = 'block';
-          }
-        } else {
-          const targetScreen = this._coordsToScreen(this.targetLon, this.targetLat);
-          if (targetScreen && Math.hypot(targetScreen.x - mouseX, targetScreen.y - mouseY) < 14) {
-            this.canvas.style.cursor = 'grab';
-          } else {
-            this.canvas.style.cursor = 'crosshair';
-          }
-          if (this.tooltip) this.tooltip.style.display = 'none';
-        }
-      }
-    }
-
-    _onMouseUp() {
-      this._endDrag();
-    }
-
-    _onWheel(e) {
-      e.preventDefault();
-      const rect = this.canvas.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const mouseY = e.clientY - rect.top;
-
-      const factor = e.deltaY < 0 ? 1.25 : 0.8;
-      this.zoomAt(mouseX, mouseY, factor);
-    }
-
-    zoomAt(mouseX, mouseY, factor) {
-      const rect = this.canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
-      const baseWorldW = Math.max(w, h * 2);
-
-      const oldZoom = this.zoom;
-      const newZoom = Math.max(1.0, Math.min(15.0, oldZoom * factor));
-      if (newZoom === oldZoom) return;
-
-      const oldWorldW = baseWorldW * oldZoom;
-      const oldWorldH = oldWorldW / 2;
-
-      const lonUnderMouse = (mouseX - w / 2) / oldWorldW * 360 + this.centerLon;
-      const latUnderMouse = this.centerLat - (mouseY - h / 2) / oldWorldH * 180;
-
-      this.zoom = newZoom;
-      const newWorldW = baseWorldW * newZoom;
-      const newWorldH = newWorldW / 2;
-
-      this.centerLon = lonUnderMouse - (mouseX - w / 2) / newWorldW * 360;
-      this.centerLat = latUnderMouse + (mouseY - h / 2) / newWorldH * 180;
-
-      this._clampCenter();
-      this.render();
-    }
-
-    zoomIn() {
-      const rect = this.canvas.getBoundingClientRect();
-      this.zoomAt(rect.width / 2, rect.height / 2, 1.35);
-    }
-
-    zoomOut() {
-      const rect = this.canvas.getBoundingClientRect();
-      this.zoomAt(rect.width / 2, rect.height / 2, 0.74);
-    }
-
-    resetView() {
-      this.zoom = 1.0;
-      this.centerLat = this.targetLat;
-      this.centerLon = this.targetLon;
-      this._clampCenter();
-      this.render();
-    }
-
-    _clampCenter() {
-      while (this.centerLon > 180) this.centerLon -= 360;
-      while (this.centerLon < -180) this.centerLon += 360;
-      this.centerLat = Math.max(-75, Math.min(75, this.centerLat));
-    }
-
-    _coordsToScreen(lon, lat) {
-      const rect = this.canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
-      const baseWorldW = Math.max(w, h * 2);
-      const worldW = baseWorldW * this.zoom;
-      const worldH = worldW / 2;
-
-      let dLon = lon - this.centerLon;
-      while (dLon > 180) dLon -= 360;
-      while (dLon < -180) dLon += 360;
-
-      const x = (dLon / 360) * worldW + w / 2;
-      const y = ((this.centerLat - lat) / 180) * worldH + h / 2;
-
-      return { x, y };
-    }
-
-    _screenToCoords(x, y) {
-      const rect = this.canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
-      const baseWorldW = Math.max(w, h * 2);
-      const worldW = baseWorldW * this.zoom;
-      const worldH = worldW / 2;
-
-      let lon = (x - w / 2) / worldW * 360 + this.centerLon;
-      while (lon > 180) lon -= 360;
-      while (lon < -180) lon += 360;
-
-      let lat = this.centerLat - (y - h / 2) / worldH * 180;
-      lat = Math.max(-85, Math.min(85, lat));
-
-      return { lon, lat };
-    }
-
-    _hitTestPreset(mouseX, mouseY) {
-      if (typeof LAKE_PRESETS === 'undefined') return null;
-      for (const [key, lake] of Object.entries(LAKE_PRESETS)) {
-        const pt = this._coordsToScreen(lake.lon, lake.lat);
-        if (pt && Math.hypot(pt.x - mouseX, pt.y - mouseY) <= 10) {
-          return { key, lake };
-        }
-      }
-      return null;
-    }
-
-    setCoordinates(lat, lon, pan = true, zoom = null) {
-      this.targetLat = Math.max(-85, Math.min(85, lat));
-      let nLon = lon;
-      while (nLon > 180) nLon -= 360;
-      while (nLon < -180) nLon += 360;
-      this.targetLon = nLon;
-
-      if (typeof zoom === 'number') {
-        this.zoom = zoom;
-      }
-      if (pan) {
-        this.centerLat = this.targetLat;
-        this.centerLon = this.targetLon;
-        this._clampCenter();
-      }
-      this.render();
-    }
-
-    invalidate() {
-      this.render();
-    }
-
-    _startPulseAnimation() {
-      let lastTime = 0;
-      const animate = (time) => {
-        if (!lastTime) lastTime = time;
-        const delta = (time - lastTime) / 1000;
-        lastTime = time;
-
-        this.pulsePhase = (this.pulsePhase + delta * 2.5) % (Math.PI * 2);
-        this.render();
-        this._animFrame = requestAnimationFrame(animate);
-      };
-      this._animFrame = requestAnimationFrame(animate);
-    }
-
-    render() {
-      if (!this.canvas || !this.ctx) return;
-      const rect = this.canvas.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-
-      const dpr = window.devicePixelRatio || 1;
-      const w = Math.floor(rect.width);
-      const h = Math.floor(rect.height);
-
-      if (this.canvas.width !== Math.floor(w * dpr) || this.canvas.height !== Math.floor(h * dpr)) {
-        this.canvas.width = Math.floor(w * dpr);
-        this.canvas.height = Math.floor(h * dpr);
-      }
-
-      const ctx = this.ctx;
-      ctx.resetTransform();
-      ctx.scale(dpr, dpr);
-
-      // 1. Ocean Background
-      ctx.fillStyle = '#090d16';
-      ctx.fillRect(0, 0, w, h);
-
-      // 2. Graticule Lines (every 30 deg)
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = '#131b2e';
-      ctx.setLineDash([2, 4]);
-
-      for (let lat = -60; lat <= 60; lat += 30) {
-        const pt = this._coordsToScreen(0, lat);
-        if (pt) {
-          ctx.beginPath();
-          ctx.moveTo(0, pt.y);
-          ctx.lineTo(w, pt.y);
-          ctx.stroke();
-        }
-      }
-
-      for (let lon = -180; lon <= 180; lon += 30) {
-        const pt = this._coordsToScreen(lon, 0);
-        if (pt && pt.x >= -50 && pt.x <= w + 50) {
-          ctx.beginPath();
-          ctx.moveTo(pt.x, 0);
-          ctx.lineTo(pt.x, h);
-          ctx.stroke();
-        }
-      }
-
-      // Equator
-      ctx.setLineDash([]);
-      ctx.strokeStyle = '#1b253b';
-      const eq = this._coordsToScreen(0, 0);
-      if (eq) {
-        ctx.beginPath();
-        ctx.moveTo(0, eq.y);
-        ctx.lineTo(w, eq.y);
-        ctx.stroke();
-      }
-
-      // 3. Draw Land Polygons
-      if (this.geoData && this.geoData.land) {
-        ctx.fillStyle = '#1e293b';
-        ctx.strokeStyle = '#334155';
-        ctx.lineWidth = 1;
-
-        for (const geom of this.geoData.land) {
-          this._drawGeometry(ctx, geom, true, true);
-        }
-      }
-
-      // 4. Draw Country Borders
-      if (this.geoData && this.geoData.borders) {
-        ctx.strokeStyle = '#26334d';
-        ctx.lineWidth = 0.8;
-        ctx.setLineDash([2, 2]);
-
-        for (const border of this.geoData.borders) {
-          ctx.beginPath();
-          let started = false;
-          let prevX = 0;
-          for (let i = 0; i < border.length; i++) {
-            const pt = this._coordsToScreen(border[i][0], border[i][1]);
-            if (!pt) continue;
-            if (started && Math.abs(pt.x - prevX) > 200) {
-              ctx.moveTo(pt.x, pt.y);
-            } else if (!started) {
-              ctx.moveTo(pt.x, pt.y);
-              started = true;
-            } else {
-              ctx.lineTo(pt.x, pt.y);
-            }
-            prevX = pt.x;
-          }
-          if (started) ctx.stroke();
-        }
-        ctx.setLineDash([]);
-      }
-
-      // 5. Draw Major Lakes
-      if (this.geoData && this.geoData.lakes) {
-        ctx.fillStyle = '#090d16';
-        ctx.strokeStyle = '#0284c7';
-        ctx.lineWidth = 1;
-
-        for (const lake of this.geoData.lakes) {
-          this._drawGeometry(ctx, lake.geometry, true, true);
-        }
-      }
-
-      // 6. Draw Lake Presets Markers
-      if (typeof LAKE_PRESETS !== 'undefined') {
-        for (const [key, lake] of Object.entries(LAKE_PRESETS)) {
-          const pt = this._coordsToScreen(lake.lon, lake.lat);
-          if (!pt || pt.x < -20 || pt.x > w + 20 || pt.y < -20 || pt.y > h + 20) continue;
-
-          // Halo
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(6, 182, 212, 0.25)';
-          ctx.fill();
-
-          // Dot
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 3.5, 0, Math.PI * 2);
-          ctx.fillStyle = '#06b6d4';
-          ctx.fill();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 1.2;
-          ctx.stroke();
-
-          // Label if zoomed in
-          if (this.zoom >= 3.0) {
-            ctx.font = '10px sans-serif';
-            const txt = lake.name.split(',')[0];
-            const tw = ctx.measureText(txt).width;
-            ctx.fillStyle = 'rgba(11, 15, 25, 0.85)';
-            ctx.fillRect(pt.x + 6, pt.y - 12, tw + 6, 14);
-            ctx.fillStyle = '#7dd3fc';
-            ctx.fillText(txt, pt.x + 9, pt.y - 2);
-          }
-        }
-      }
-
-      // 7. Draw Target Pin & Pulse
-      const tPt = this._coordsToScreen(this.targetLon, this.targetLat);
-      if (tPt && tPt.x >= -30 && tPt.x <= w + 30 && tPt.y >= -30 && tPt.y <= h + 30) {
-        const pulseR = 8 + (Math.sin(this.pulsePhase) + 1) * 7;
-        const pulseAlpha = 0.6 * (1 - (pulseR - 8) / 14);
-        ctx.beginPath();
-        ctx.arc(tPt.x, tPt.y, pulseR, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(56, 189, 248, ${pulseAlpha})`;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.ellipse(tPt.x, tPt.y + 1, 5, 2.5, 0, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-        ctx.fill();
-
-        ctx.save();
-        ctx.translate(tPt.x, tPt.y);
-
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.bezierCurveTo(-6, -10, -9, -15, -9, -20);
-        ctx.arc(0, -20, 9, Math.PI, 0, false);
-        ctx.bezierCurveTo(9, -15, 6, -10, 0, 0);
-        ctx.closePath();
-
-        ctx.fillStyle = '#0284c7';
-        ctx.fill();
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(0, -20, 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-
-        ctx.restore();
-      }
-    }
-
-    _drawGeometry(ctx, geom, fill = true, stroke = true) {
-      if (!geom) return;
-      const type = geom.type;
-
-      if (type === 'Polygon') {
-        this._drawPolygon(ctx, geom.coordinates, fill, stroke);
-      } else if (type === 'MultiPolygon') {
-        for (const poly of geom.coordinates) {
-          this._drawPolygon(ctx, poly, fill, stroke);
-        }
-      }
-    }
-
-    _drawPolygon(ctx, rings, fill = true, stroke = true) {
-      if (!rings || rings.length === 0) return;
-
-      ctx.beginPath();
-      for (const ring of rings) {
-        if (!ring || ring.length < 2) continue;
-        let started = false;
-        let prevX = 0;
-
-        for (let i = 0; i < ring.length; i++) {
-          const pt = this._coordsToScreen(ring[i][0], ring[i][1]);
-          if (!pt) continue;
-
-          if (started && Math.abs(pt.x - prevX) > 200) {
-            ctx.moveTo(pt.x, pt.y);
-          } else if (!started) {
-            ctx.moveTo(pt.x, pt.y);
-            started = true;
-          } else {
-            ctx.lineTo(pt.x, pt.y);
-          }
-          prevX = pt.x;
-        }
-        ctx.closePath();
-      }
-
-      if (fill) ctx.fill('evenodd');
-      if (stroke) ctx.stroke();
-    }
-  }
-
-  function getSimulatedDateString(dayOfYear, hourOfDay) {
-    if (dayOfYear == null || isNaN(dayOfYear)) dayOfYear = 1;
-    if (hourOfDay == null || isNaN(hourOfDay)) hourOfDay = 0;
-    let day = Math.max(1, Math.min(365, Math.floor(dayOfYear)));
-    let monthIdx = 0;
-    for (let i = 0; i < DAYS_IN_MONTHS.length; i++) {
-      if (day <= DAYS_IN_MONTHS[i]) {
-        monthIdx = i;
-        break;
-      }
-      day -= DAYS_IN_MONTHS[i];
-    }
-    const h = Math.floor(hourOfDay).toString().padStart(2, '0');
-    return `Day ${Math.floor(dayOfYear)} (${MONTHS[monthIdx]} ${day.toString().padStart(2, '0')}) ${h}:00`;
-  }
-
-  /**
-   * Calculates the date boundaries for the latest complete hydrological year (water year).
-   * A hydrological year in the Northern Hemisphere starts October 1st and ends September 30th.
-   * If current date is past Oct 5, the hydrological year ending Sep 30 of the current calendar year is complete.
-   * Otherwise, the hydrological year ending Sep 30 of the previous calendar year is used.
-   */
-  function getHydrologicalYearDates(refDate = new Date()) {
-    const year = refDate.getUTCFullYear ? refDate.getUTCFullYear() : refDate.getFullYear();
-    const month = refDate.getUTCMonth ? refDate.getUTCMonth() : refDate.getMonth(); // 0 = Jan, 9 = Oct
-    const date = refDate.getUTCDate ? refDate.getUTCDate() : refDate.getDate();
-
-    let endYear = year;
-    if (month < 9 || (month === 9 && date < 5)) {
-      endYear = year - 1;
-    }
-    const startYear = endYear - 1;
-    const startD = new Date(Date.UTC(startYear, 9, 1, 0, 0, 0));
-    const endD = new Date(Date.UTC(endYear, 8, 30, 23, 59, 59));
-    return { startYear, endYear, startD, endD };
-  }
 
   // DOM Elements
   const UI = {
@@ -1221,6 +222,7 @@
     customFileSize: document.getElementById('custom-file-size'),
     customStepDetected: document.getElementById('custom-step-detected'),
     customTimestepSelect: document.getElementById('custom-timestep-select'),
+    customLat: document.getElementById('custom-lat'),
     btnRunCustom: document.getElementById('btn-run-custom'),
     customStatusBox: document.getElementById('custom-status-box'),
     customStatusText: document.getElementById('custom-status-text'),
@@ -1344,33 +346,6 @@
     btnCopyJson: document.getElementById('btn-copy-json')
   };
 
-  const FORCING_MODE_INFO = {
-    api: {
-      name: 'Weather API',
-      badgeClass: 'pill-api',
-      desc: 'Hourly reanalysis (ERA5) and weather forecasts for any coordinate globally via Open-Meteo & NASA POWER.'
-    },
-    perpetual: {
-      name: 'Perpetual Year',
-      badgeClass: 'pill-perpetual',
-      desc: 'Repeats annual climatology across multiple cycles to solve for cyclic thermal equilibrium and limnological regime.'
-    },
-    curated: {
-      name: 'Curated Lakes',
-      badgeClass: 'pill-curated',
-      desc: 'Peer-reviewed observational meteorology and morphology datasets from iconic global lake calibration studies.'
-    },
-    custom: {
-      name: 'Custom File',
-      badgeClass: 'pill-custom',
-      desc: 'Upload or drag-and-drop local .dat or .csv meteorological time series for custom lake simulation.'
-    },
-    manual: {
-      name: 'Synthetic Data',
-      badgeClass: 'pill-manual',
-      desc: 'Idealized diurnal sinusoidal oscillations with interactive sliders for parameter sensitivity exploration.'
-    }
-  };
 
   function updateForcingModeContext(mode) {
     const info = FORCING_MODE_INFO[mode] || FORCING_MODE_INFO.api;
@@ -1390,11 +365,8 @@
 
   async function loadGlobalHarmonics() {
     if (globalHarmonicsCache) return globalHarmonicsCache;
-    const paths = [
-      'data/climatology_harmonics.json',
-      'assets/data/climatology_harmonics.json',
-      'model/data/climatology_harmonics.json'
-    ];
+    // Data files live next to index.html under model/data/ (the single source of truth).
+    const paths = ['data/climatology_harmonics.json'];
     for (const p of paths) {
       try {
         const resp = await fetch(p);
@@ -1407,177 +379,6 @@
     return globalHarmonicsCache;
   }
 
-  function interpolateHarmonics(lat, lon, harmonicsData, elevationM = 0) {
-    if (!harmonicsData || !harmonicsData.grid || harmonicsData.grid.length === 0) {
-      return null;
-    }
-    const grid = harmonicsData.grid;
-    let nearest = [];
-    for (let i = 0; i < grid.length; i++) {
-      const g = grid[i];
-      const dLat = lat - g[0];
-      let dLon = Math.abs(lon - g[1]);
-      if (dLon > 180) dLon = 360 - dLon;
-      // Account for longitude convergence with latitude for true geographical metric distance
-      const cosLat = Math.cos(((lat + g[0]) * 0.5 * Math.PI) / 180.0);
-      const dist = Math.hypot(dLat, dLon * cosLat);
-      if (nearest.length < 4) {
-        nearest.push({ g, dist });
-        nearest.sort((a, b) => a.dist - b.dist);
-      } else if (dist < nearest[3].dist) {
-        nearest[3] = { g, dist };
-        nearest.sort((a, b) => a.dist - b.dist);
-      }
-    }
-
-    let interp;
-    if (nearest[0].dist < 0.05) {
-      interp = nearest[0].g.slice(2);
-    } else {
-      let totalW = 0;
-      const weights = nearest.map(n => {
-        const w = 1.0 / Math.pow(Math.max(0.1, n.dist), 2);
-        totalW += w;
-        return w;
-      });
-
-      const numVars = 12; // a0..sigma_syn
-      interp = new Array(numVars).fill(0);
-      for (let k = 0; k < numVars; k++) {
-        for (let j = 0; j < nearest.length; j++) {
-          interp[k] += nearest[j].g[2 + k] * (weights[j] / totalW);
-        }
-      }
-    }
-
-    // Environmental lapse rate correction (-6.5 °C / 1000 m ASL)
-    if (elevationM && !isNaN(elevationM)) {
-      interp[0] = interp[0] - 0.0065 * elevationM;
-    }
-
-    return interp;
-  }
-
-  function mulberry32(a) {
-    return function() {
-      let t = a += 0x6D2B79F5;
-      t = Math.imul(t ^ t >>> 15, t | 1);
-      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
-      return ((t ^ t >>> 14) >>> 0) / 4294967296;
-    };
-  }
-
-  function generateHarmonicPerpetualSeries(lat, lon, params, options = {}) {
-    const [a0, a1, b1, a2, b2, ad, bd, solarMean, windMean, eaMean, clMean, sigmaSyn] = params;
-    const phi = (lat * Math.PI) / 180.0;
-    const w1 = (2.0 * Math.PI) / 365.0;
-    const w2 = (4.0 * Math.PI) / 365.0;
-    const wd = (2.0 * Math.PI) / 1.0;
-
-    const dtSec = 10800.0; // 3 hours
-    const totalSteps = 2920; // 365 days
-    const steps = [];
-
-    const rho = 0.95;
-    const sigmaNoise = (sigmaSyn || 2.5) * Math.sqrt(1.0 - rho * rho);
-    let synNoise = 0.0;
-
-    // Seeded PRNG for reproducible runs across runs
-    const seed = options.seed !== undefined
-      ? (options.seed >>> 0)
-      : ((Math.round((lat + 90) * 1000) * 360000 + Math.round((lon + 180) * 1000)) >>> 0);
-    const rng = mulberry32(seed);
-
-    // Two-pass solar radiation: compute diurnal-seasonal solar geometry and scale to exact annual solarMean
-    // All yearly seasons start at hydrological year begin: Oct 1st (dayOfYear = 274, 273 days after Jan 1 00:00)
-    const rawSolar = new Float64Array(totalSteps);
-    let rawSolarSum = 0.0;
-    for (let i = 0; i < totalSteps; i++) {
-      const tHours = i * 3.0;
-      const tDays = tHours / 24.0;
-      const dayOfYear = ((Math.floor(273.0 + tDays)) % 365) + 1;
-      const hourOfDay = Math.floor(tHours % 24);
-      const decl = (23.45 * Math.PI / 180.0) * Math.sin(((2.0 * Math.PI * (dayOfYear - 81)) / 365.0));
-      const localSolarHour = (hourOfDay + lon / 15.0 + 24.0) % 24.0;
-      const hourAngle = ((localSolarHour - 12.0) * 15.0 * Math.PI) / 180.0;
-      const sinElev = Math.sin(phi) * Math.sin(decl) + Math.cos(phi) * Math.cos(decl) * Math.cos(hourAngle);
-      const sVal = Math.max(0.0, sinElev);
-      rawSolar[i] = sVal;
-      rawSolarSum += sVal;
-    }
-    const rawSolarMean = rawSolarSum / totalSteps;
-    const solarScale = rawSolarMean > 1e-4 ? (solarMean / rawSolarMean) : 0.0;
-
-    for (let i = 0; i < totalSteps; i++) {
-      const tHours = i * 3.0;
-      const tDays = tHours / 24.0;
-      const tCalDays = (273.0 + tDays) % 365.0;
-      const dayOfYear = ((Math.floor(273.0 + tDays)) % 365) + 1;
-      const hourOfDay = Math.floor(tHours % 24);
-      const virtualYr = (273.0 + tDays) < 365.0 ? 2025 : 2026;
-      const dObj = new Date(Date.UTC(virtualYr, 0, dayOfYear, hourOfDay));
-      const mo = dObj.getUTCMonth();
-      const da = dObj.getUTCDate();
-      const moStr = String(mo + 1).padStart(2, '0');
-      const daStr = String(da).padStart(2, '0');
-      const hrStr = String(hourOfDay).padStart(2, '0');
-      const dateStr = `${virtualYr}-${moStr}-${daStr}`;
-      const timeStr = `${MONTHS[mo]} ${da} ${hrStr}:00 (Day ${dayOfYear})`;
-
-      // AR(1) Gaussian perturbation using Box-Muller with seeded RNG
-      const u1 = Math.max(1e-6, rng());
-      const u2 = rng();
-      const xi = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
-      synNoise = rho * synNoise + sigmaNoise * xi;
-
-      const cos1 = Math.cos(w1 * tCalDays);
-      const sin1 = Math.sin(w1 * tCalDays);
-      const cos2 = Math.cos(w2 * tCalDays);
-      const sin2 = Math.sin(w2 * tCalDays);
-      const cosd = Math.cos(wd * tDays);
-      const sind = Math.sin(wd * tDays);
-
-      const tAir = a0 + (a1 * cos1 + b1 * sin1)
-                      + (a2 * cos2 + b2 * sin2)
-                      + (ad * cosd + bd * sind)
-                      + synNoise;
-
-      const solar = Math.max(0.0, Math.round(rawSolar[i] * solarScale * 10) / 10);
-      const windDiurn = 0.6 * Math.sin((hourOfDay * Math.PI) / 12);
-      const wind = Math.max(0.4, Math.round((windMean + windDiurn + 0.2 * xi) * 10) / 10);
-
-      const eSat = 6.112 * Math.exp((17.67 * tAir) / (tAir + 243.5));
-      const eSatRef = 6.112 * Math.exp((17.67 * a0) / (a0 + 243.5));
-      const ea = Math.max(0.5, Math.round(eaMean * (eSat / Math.max(0.1, eSatRef)) * 100) / 100);
-
-      const cl = Math.max(0.0, Math.min(1.0, Math.round((clMean + 0.1 * (synNoise / (sigmaSyn || 2.5))) * 100) / 100));
-
-      // Snowfall estimate: episodic snowfall during winter cyclonic disturbances (subzero temp + high cloud cover)
-      // Produces physically realistic 20-40 cm seasonal snow insulation over ice cover
-      let snowRate = 0.0;
-      if (tAir <= 0.5 && cl > 0.65 && synNoise > 0.3) {
-        const precipMmH = 0.05 * (cl - 0.55) * (1.0 + Math.min(3.0, synNoise));
-        snowRate = Math.max(0.0, precipMmH / 3600.0);
-      }
-
-      steps.push({
-        index: i,
-        solar,
-        T_air: Math.round(tAir * 10) / 10,
-        ea,
-        wind,
-        cl,
-        snowRate: Math.round(snowRate * 1000000) / 1000000,
-        del_time: dtSec,
-        dayOfYear,
-        hourOfDay,
-        dateStr,
-        timeStr
-      });
-    }
-
-    return { steps, timeStepSec: dtSec, params };
-  }
 
   // Canvas Contexts
   const ctxLake = UI.lakeCanvas.getContext('2d');
@@ -1775,11 +576,7 @@
     if (!info) throw new Error("Unknown curated lake: " + lakeKey);
     const cacheId = `curated:${lakeKey}`;
 
-    const candidatePaths = [
-      `data/lakes/${info.file}`,
-      `assets/data/lakes/${info.file}`,
-      `model/data/lakes/${info.file}`
-    ];
+    const candidatePaths = [`data/lakes/${info.file}`];
     let data = null;
     let lastErr = null;
     for (const p of candidatePaths) {
@@ -1844,7 +641,7 @@
         Tsnow: 0.0
       };
 
-      const lakeMorph = { depth: lake.depth, fetch: lake.fetch, extinWater: lake.clarity };
+      const lakeMorph = { depth: lake.depth, fetch: lake.fetch, extinWater: lake.clarity, lat: lake.lat };
       const res = engine.runTimeSeries(dataset.steps, lakeMorph, initState);
 
       state.isDatasetMode = true;
@@ -2026,11 +823,7 @@
     const info = PERPETUAL_BENCHMARKS[lakeKey];
     if (!info) throw new Error("Unknown perpetual lake: " + lakeKey);
 
-    const candidatePaths = [
-      `data/perpetual/${info.file}`,
-      `assets/data/perpetual/${info.file}`,
-      `model/data/perpetual/${info.file}`
-    ];
+    const candidatePaths = [`data/perpetual/${info.file}`];
 
     let data = null;
     let lastErr = null;
@@ -2260,180 +1053,13 @@
     UI.customStatusText.textContent = msg;
   }
 
-  function parseMeteorologicalText(text, filename = '') {
-    const rawLines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0 && !l.startsWith('!') && !l.startsWith('#'));
-    if (rawLines.length === 0) {
-      throw new Error("File is empty or contains only comments.");
-    }
 
-    // Delimiter detection
-    const firstLine = rawLines[0];
-    let delimiter = /\s+/;
-    if (firstLine.includes(',') && !firstLine.includes('\t')) {
-      delimiter = ',';
-    } else if (firstLine.includes(';') && !firstLine.includes('\t')) {
-      delimiter = ';';
-    } else if (firstLine.includes('\t')) {
-      delimiter = '\t';
-    }
-
-    // Header detection
-    const hasLetters = /[a-zA-Z]/.test(firstLine);
-    let dataStartIdx = 0;
-    const headerIndices = {
-      step: -1,
-      solar: -1,
-      tair: -1,
-      vapor: -1,
-      rh: -1,
-      wind: -1,
-      cloud: -1,
-      snow: -1
-    };
-
-    if (hasLetters) {
-      dataStartIdx = 1;
-      const rawHeaderTokens = firstLine.split(delimiter).map(s => s.trim().toLowerCase());
-      rawHeaderTokens.forEach((tok, i) => {
-        if (tok.includes('step') || tok.includes('day') || tok === 'd' || tok === 'time' || tok === 'date') headerIndices.step = i;
-        else if (tok.includes('sol') || tok.includes('rad') || tok.includes('sw') || tok === 'i_atm') headerIndices.solar = i;
-        else if (tok.includes('temp') || tok.includes('tair') || tok === 't' || tok === 't2m' || tok === 't_air') headerIndices.tair = i;
-        else if (tok.includes('rh') || tok.includes('humid')) headerIndices.rh = i;
-        else if (tok.includes('vap') || tok === 'ea' || tok === 'e_a' || tok.startsWith('ea_') || tok.endsWith('_ea') || tok === 'vp' || tok.includes('vapor')) headerIndices.vapor = i;
-        else if (tok.includes('wind') || tok.includes('wspd') || tok === 'u' || tok === 'u10' || tok === 'spd') headerIndices.wind = i;
-        else if (tok.includes('cloud') || tok.includes('cl') || tok === 'n') headerIndices.cloud = i;
-        else if (tok.includes('snow') || tok.includes('precip')) headerIndices.snow = i;
-      });
-    }
-
-    const steps = [];
-    const K = 273.15;
-    const sigma = 5.670374e-8;
-
-    for (let lineIdx = dataStartIdx; lineIdx < rawLines.length; lineIdx++) {
-      const rawTokens = rawLines[lineIdx].split(delimiter).map(s => s.trim()).filter(s => s.length > 0);
-      if (rawTokens.length < 4) continue;
-
-      let stepVal = lineIdx - dataStartIdx + 1;
-      let solar = 0;
-      let tair = 10;
-      let ea_hpa = 10;
-      let rh_pct = null;
-      let wind = 3;
-      let cloud = 0.5;
-      let snowRate = 0;
-
-      if (hasLetters && headerIndices.solar !== -1 && headerIndices.tair !== -1) {
-        if (headerIndices.step !== -1) {
-          const val = parseFloat(rawTokens[headerIndices.step]);
-          stepVal = isNaN(val) ? stepVal : val;
-        }
-        if (headerIndices.solar !== -1) {
-          const val = parseFloat(rawTokens[headerIndices.solar]);
-          solar = isNaN(val) ? 0 : val;
-        }
-        if (headerIndices.tair !== -1) {
-          const val = parseFloat(rawTokens[headerIndices.tair]);
-          tair = isNaN(val) ? 10.0 : val;
-        }
-        if (headerIndices.rh !== -1) {
-          const val = parseFloat(rawTokens[headerIndices.rh]);
-          rh_pct = isNaN(val) ? null : val;
-        }
-        if (headerIndices.vapor !== -1) {
-          const val = parseFloat(rawTokens[headerIndices.vapor]);
-          ea_hpa = isNaN(val) ? 10.0 : val;
-        }
-        if (headerIndices.wind !== -1) {
-          const val = parseFloat(rawTokens[headerIndices.wind]);
-          wind = isNaN(val) ? 2.5 : val;
-        }
-        if (headerIndices.cloud !== -1) {
-          const val = parseFloat(rawTokens[headerIndices.cloud]);
-          cloud = isNaN(val) ? 0.5 : val;
-        }
-        if (headerIndices.snow !== -1) {
-          const val = parseFloat(rawTokens[headerIndices.snow]);
-          snowRate = isNaN(val) ? 0 : val;
-        }
-      } else {
-        const nums = rawTokens.map(Number);
-        if (nums.length >= 6) {
-          stepVal = nums[0];
-          solar = nums[1];
-          tair = nums[2];
-          ea_hpa = nums[3];
-          wind = nums[4];
-          cloud = nums[5];
-        } else if (nums.length === 5) {
-          solar = nums[0];
-          tair = nums[1];
-          ea_hpa = nums[2];
-          wind = nums[3];
-          cloud = nums[4];
-        } else if (nums.length === 4) {
-          solar = nums[0];
-          tair = nums[1];
-          wind = nums[2];
-          cloud = nums[3];
-        }
-      }
-
-      solar = Math.max(0, isNaN(solar) ? 0 : solar);
-      tair = isNaN(tair) ? 10.0 : tair;
-      wind = Math.max(0.2, isNaN(wind) ? 2.5 : wind);
-      cloud = Math.max(0.0, Math.min(1.0, isNaN(cloud) ? 0.5 : (cloud > 1.0 && cloud <= 10.0 ? cloud / 8.0 : (cloud > 10.0 ? cloud / 100.0 : cloud))));
-
-      let e_a_pa = 1000.0;
-      if (rh_pct != null && !isNaN(rh_pct)) {
-        const rh_frac = Math.max(0.05, Math.min(1.0, rh_pct > 1.0 ? rh_pct / 100.0 : rh_pct));
-        const e_sat = 611.2 * Math.exp((17.67 * tair) / (tair + 243.5));
-        e_a_pa = rh_frac * e_sat;
-      } else if (ea_hpa != null && !isNaN(ea_hpa)) {
-        e_a_pa = Math.max(50.0, ea_hpa * 100.0);
-      } else {
-        const e_sat = 611.2 * Math.exp((17.67 * tair) / (tair + 243.5));
-        e_a_pa = 0.70 * e_sat;
-      }
-
-      const q_air = (0.622 * e_a_pa) / (101325.0 - 0.378 * e_a_pa);
-      const T_k = tair + K;
-      const eps_clear = Math.min(0.85, 0.61 + 0.005 * Math.sqrt(Math.min(e_a_pa, 2000)));
-      const f_cloud = 1.0 + 0.22 * (cloud * cloud);
-      const Q_lw = eps_clear * f_cloud * sigma * Math.pow(T_k, 4);
-
-      const stepIdx = steps.length;
-      steps.push({
-        timeStr: `Record ${stepIdx + 1}`,
-        dateStr: `Record ${stepIdx + 1}`,
-        dayOfYear: (stepIdx % 365) + 1,
-        hourOfDay: 12,
-        T_air: tair,
-        solar: solar,
-        wind: wind,
-        Q_lw: Q_lw,
-        q_air: q_air,
-        snowRate: snowRate || 0.0,
-        del_time: 86400.0
-      });
-    }
-
-    if (steps.length === 0) {
-      throw new Error("No numerical forcing records parsed from file.");
-    }
-
-    let detectedFormat = "FLake 6-col .DAT";
-    if (hasLetters) detectedFormat = "CSV (with header)";
-    else if (firstLine.split(delimiter).length === 5) detectedFormat = "FLake 5-col .DAT";
-    else if (delimiter === ',') detectedFormat = "CSV";
-    else if (delimiter === '\t') detectedFormat = "TSV";
-
-    return {
-      steps,
-      detectedFormat,
-      rowCount: steps.length,
-      filename: filename || "uploaded_data.dat"
-    };
+  /** Latitude for uploaded-file runs: the custom panel's field, else the location panel. */
+  function getCustomLatitude() {
+    const fromCustom = UI.customLat ? parseFloat(UI.customLat.value) : NaN;
+    if (Number.isFinite(fromCustom) && fromCustom >= -90 && fromCustom <= 90) return fromCustom;
+    const fromApi = UI.apiLat ? parseFloat(UI.apiLat.value) : NaN;
+    return Number.isFinite(fromApi) ? fromApi : 52.43;
   }
 
   function handleCustomFileSelected(file) {
@@ -2447,54 +1073,16 @@
         const parsed = parseMeteorologicalText(text, file.name);
         state.customParsedData = parsed;
 
-        // Auto detect resolution based on solar diurnal variation, step deltas, or header hints
-        let isHourly = false;
-        let isThreeHourly = false;
-        const fnLower = file.name.toLowerCase();
-        if (fnLower.includes('hour') || fnLower.includes('1h')) {
-          isHourly = true;
-        } else if (fnLower.includes('3h') || fnLower.includes('3-hour')) {
-          isThreeHourly = true;
-        } else if (fnLower.includes('day') || fnLower.includes('daily')) {
-          isHourly = false;
-        } else {
-          // Check solar pattern: in hourly data, night steps have solar === 0
-          let zeroSolarCount = 0;
-          const checkLen = Math.min(parsed.steps.length, 72);
-          for (let sIdx = 0; sIdx < checkLen; sIdx++) {
-            if (parsed.steps[sIdx].solar === 0) zeroSolarCount++;
-          }
-          if (checkLen >= 24 && zeroSolarCount >= Math.floor(checkLen * 0.25)) {
-            isHourly = true;
-          } else {
-            isHourly = false;
-          }
-        }
-
-        const defaultDelTime = isHourly ? 3600 : (isThreeHourly ? 10800 : 86400);
-        parsed.steps.forEach((s, idx) => {
-          s.del_time = defaultDelTime;
-          if (isHourly) {
-            s.hourOfDay = idx % 24;
-            s.dayOfYear = Math.floor(idx / 24) % 365 + 1;
-            s.timeStr = `Day ${s.dayOfYear}, ${String(s.hourOfDay).padStart(2, '0')}:00`;
-          } else if (isThreeHourly) {
-            s.hourOfDay = (idx * 3) % 24;
-            s.dayOfYear = Math.floor((idx * 3) / 24) % 365 + 1;
-            s.timeStr = `Day ${s.dayOfYear}, ${String(s.hourOfDay).padStart(2, '0')}:00`;
-          } else {
-            s.hourOfDay = 12;
-            s.dayOfYear = (idx % 365) + 1;
-            s.timeStr = `Day ${s.dayOfYear}`;
-          }
-        });
+        // Auto detect resolution from the file name or the diurnal solar cycle
+        const defaultDelTime = detectCustomTimestep(parsed.steps, file.name);
+        assignCustomStepTiming(parsed.steps, defaultDelTime);
 
         // Update UI
         if (UI.customFileName) UI.customFileName.textContent = file.name;
         if (UI.customFileBadge) UI.customFileBadge.textContent = parsed.detectedFormat;
         if (UI.customRowsCount) UI.customRowsCount.textContent = parsed.rowCount.toLocaleString();
         if (UI.customFileSize) UI.customFileSize.textContent = `${(file.size / 1024).toFixed(1)} KB`;
-        if (UI.customStepDetected) UI.customStepDetected.textContent = isHourly ? 'Hourly (1h)' : (isThreeHourly ? '3-Hourly (3h)' : 'Daily (24h)');
+        if (UI.customStepDetected) UI.customStepDetected.textContent = CUSTOM_STEP_LABELS[defaultDelTime];
         if (UI.customTimestepSelect) UI.customTimestepSelect.value = defaultDelTime.toString();
         if (UI.customFileCard) UI.customFileCard.style.display = 'block';
         if (UI.btnRunCustom) UI.btnRunCustom.disabled = false;
@@ -2515,9 +1103,8 @@
   async function handleLoadSamplePotsdam() {
     showCustomStatus("Fetching Potsdam80-96.dat sample dataset...", "");
     const candidatePaths = [
-      'assets/test_run/Potsdam80-96.dat',
-      '../assets/test_run/Potsdam80-96.dat',
-      '_site/assets/test_run/Potsdam80-96.dat'
+      '../assets/test_run/Potsdam80-96.dat',   // deployed site: model/ sits next to assets/
+      'assets/test_run/Potsdam80-96.dat'
     ];
     let text = null;
     let lastErr = null;
@@ -2540,12 +1127,7 @@
     try {
       const parsed = parseMeteorologicalText(text, "Potsdam80-96.dat");
       state.customParsedData = parsed;
-      parsed.steps.forEach((s, idx) => {
-        s.del_time = 86400.0;
-        s.hourOfDay = 12;
-        s.dayOfYear = (idx % 365) + 1;
-        s.timeStr = `Day ${idx + 1}`;
-      });
+      assignCustomStepTiming(parsed.steps, 86400);
 
       if (UI.customFileName) UI.customFileName.textContent = "Potsdam80-96.dat (Sample)";
       if (UI.customFileBadge) UI.customFileBadge.textContent = parsed.detectedFormat;
@@ -2569,8 +1151,8 @@
     }
 
     const parsed = state.customParsedData;
-    const selectedDelTime = parseFloat(UI.customTimestepSelect ? UI.customTimestepSelect.value : 86400);
-    parsed.steps.forEach(s => { s.del_time = selectedDelTime; });
+    const selectedDelTime = parseFloat(UI.customTimestepSelect ? UI.customTimestepSelect.value : 86400) || 86400;
+    assignCustomStepTiming(parsed.steps, selectedDelTime);
 
     if (UI.btnRunCustom) UI.btnRunCustom.disabled = true;
     showCustomStatus(`Simulating ${parsed.rowCount.toLocaleString()} steps in FLake WebAssembly...`, "");
@@ -2592,7 +1174,12 @@
         Tsnow: 0.0
       };
 
-      const lakeMorph = { depth: state.lakeDepth, fetch: 2000.0, extinWater: state.waterClarity };
+      const lakeMorph = {
+        depth: state.lakeDepth,
+        fetch: DEFAULT_FETCH_M,
+        extinWater: state.waterClarity,
+        lat: getCustomLatitude()
+      };
       const res = engine.runTimeSeries(parsed.steps, lakeMorph, initState);
 
       state.isDatasetMode = true;
@@ -2670,358 +1257,6 @@
     UI.apiStatusText.textContent = msg;
   }
 
-  async function fetchOpenMeteoSeries(lat, lon, period) {
-    let url = '';
-    const now = new Date();
-
-    const fmt = d => {
-      const y = d.getUTCFullYear();
-      const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-      const day = String(d.getUTCDate()).padStart(2, '0');
-      return `${y}-${m}-${day}`;
-    };
-
-    if (period === 'pastYear' || period === 'latestYear') {
-      const { startD, endD } = getHydrologicalYearDates(now);
-      url = `https://archive-api.open-meteo.com/v1/era5?latitude=${lat}&longitude=${lon}&start_date=${fmt(startD)}&end_date=${fmt(endD)}&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,shortwave_radiation,cloud_cover,snowfall&wind_speed_unit=ms`;
-    } else if (period === '2024') {
-      url = `https://archive-api.open-meteo.com/v1/era5?latitude=${lat}&longitude=${lon}&start_date=2024-01-01&end_date=2024-12-31&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,shortwave_radiation,cloud_cover,snowfall&wind_speed_unit=ms`;
-    } else if (period === '2023') {
-      url = `https://archive-api.open-meteo.com/v1/era5?latitude=${lat}&longitude=${lon}&start_date=2023-01-01&end_date=2023-12-31&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,shortwave_radiation,cloud_cover,snowfall&wind_speed_unit=ms`;
-    } else if (period === 'recent30') {
-      const endD = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 2));
-      const startD = new Date(Date.UTC(endD.getUTCFullYear(), endD.getUTCMonth(), endD.getUTCDate() - 30));
-      url = `https://archive-api.open-meteo.com/v1/era5?latitude=${lat}&longitude=${lon}&start_date=${fmt(startD)}&end_date=${fmt(endD)}&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,shortwave_radiation,cloud_cover,snowfall&wind_speed_unit=ms`;
-    } else if (period === 'forecast') {
-      url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m,shortwave_radiation,cloud_cover,snowfall&wind_speed_unit=ms&past_days=7&forecast_days=7`;
-    }
-
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      let reason = `HTTP ${resp.status}`;
-      try {
-        const j = await resp.json();
-        if (j.reason) reason = j.reason;
-      } catch (_) {}
-      throw new Error(`Open-Meteo API query failed: ${reason}`);
-    }
-
-    const data = await resp.json();
-    if (!data.hourly || !data.hourly.time || data.hourly.time.length === 0) {
-      throw new Error("No hourly meteorological data returned for these coordinates.");
-    }
-
-    const hourly = data.hourly;
-    const steps = [];
-    const K = 273.15;
-    const sigma = 5.670374e-8;
-
-    for (let i = 0; i < hourly.time.length; i++) {
-      const timeIso = hourly.time[i];
-      const parts = timeIso.split('T');
-      const datePart = parts[0];
-      const timePart = parts[1] || '00:00';
-      const [yearStr, monthStr, dayStr] = datePart.split('-');
-      const year = parseInt(yearStr, 10);
-      const month = parseInt(monthStr, 10) - 1;
-      const day = parseInt(dayStr, 10);
-      const hourOfDay = parseInt(timePart.split(':')[0], 10) || 0;
-
-      const dUtc = Date.UTC(year, month, day);
-      const startOfYearUtc = Date.UTC(year, 0, 1);
-      const dayOfYear = Math.floor((dUtc - startOfYearUtc) / (24 * 3600 * 1000)) + 1;
-
-      const T_air = hourly.temperature_2m[i] != null ? hourly.temperature_2m[i] : 10.0;
-      const solar = Math.max(0, hourly.shortwave_radiation[i] || 0.0);
-      const wind = Math.max(0.2, hourly.wind_speed_10m[i] || 2.0);
-      const rh = Math.max(0.05, Math.min(1.0, (hourly.relative_humidity_2m[i] != null ? hourly.relative_humidity_2m[i] : 70) / 100.0));
-      const p_pa = (hourly.surface_pressure[i] || 1013.25) * 100.0;
-      const cloud_pct = hourly.cloud_cover[i] != null ? hourly.cloud_cover[i] : 50;
-      const cl_tot = Math.max(0, Math.min(1.0, cloud_pct / 100.0));
-      const snow_cm = hourly.snowfall[i] || 0.0;
-
-      // Vapor pressure via Magnus-Teten
-      const e_sat = 611.2 * Math.exp((17.67 * T_air) / (T_air + 243.5));
-      const e_a = rh * e_sat;
-      const q_air = (0.622 * e_a) / (p_pa - 0.378 * e_a);
-
-      // Longwave radiation with water vapor and cloudiness formulation
-      const T_k = T_air + K;
-      const eps_clear = Math.min(0.85, 0.61 + 0.005 * Math.sqrt(Math.min(e_a, 2000)));
-      const f_cloud = 1.0 + 0.22 * (cl_tot * cl_tot);
-      const Q_lw = eps_clear * f_cloud * sigma * Math.pow(T_k, 4);
-
-      // Snow rate in kg m^-2 s^-1
-      const snowRate = (snow_cm * 0.01 * 100) / 3600;
-
-      steps.push({
-        timeStr: timeIso.replace('T', ' '),
-        dateStr: timeIso.split('T')[0],
-        dayOfYear,
-        hourOfDay,
-        T_air,
-        solar,
-        wind,
-        Q_lw,
-        q_air,
-        snowRate,
-        del_time: 3600.0
-      });
-    }
-
-    return { steps, data, provider: 'Open-Meteo ERA5' };
-  }
-
-  async function fetchNasaPowerSeries(lat, lon, period) {
-    const now = new Date();
-    const fmt = d => {
-      const y = d.getUTCFullYear();
-      const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-      const day = String(d.getUTCDate()).padStart(2, '0');
-      return `${y}${m}${day}`;
-    };
-
-    let startStr = '', endStr = '';
-    if (period === 'pastYear' || period === 'latestYear') {
-      const { startD, endD } = getHydrologicalYearDates(now);
-      startStr = fmt(startD);
-      endStr = fmt(endD);
-    } else if (period === '2024') {
-      startStr = '20240101';
-      endStr = '20241231';
-    } else if (period === '2023') {
-      startStr = '20230101';
-      endStr = '20231231';
-    } else if (period === 'recent30') {
-      const endD = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 3));
-      const startD = new Date(Date.UTC(endD.getUTCFullYear(), endD.getUTCMonth(), endD.getUTCDate() - 30));
-      startStr = fmt(startD);
-      endStr = fmt(endD);
-    } else {
-      const endD = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 3);
-      const startD = new Date(endD.getFullYear(), endD.getMonth(), endD.getDate() - 7);
-      startStr = fmt(startD);
-      endStr = fmt(endD);
-    }
-
-    const params = 'T2M,RH2M,PS,WS10M,ALLSKY_SFC_SW_DWN,ALLSKY_SFC_LW_DWN,PRECTOTCORR,CLOUD_AMT';
-    const url = `https://power.larc.nasa.gov/api/temporal/hourly/point?parameters=${params}&community=RE&longitude=${lon.toFixed(2)}&latitude=${lat.toFixed(2)}&start=${startStr}&end=${endStr}&format=JSON`;
-
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      throw new Error(`NASA POWER HTTP ${resp.status}`);
-    }
-    const data = await resp.json();
-    if (!data.properties || !data.properties.parameter || !data.properties.parameter.T2M) {
-      throw new Error("No data returned by NASA POWER API for these coordinates.");
-    }
-
-    const p = data.properties.parameter;
-    const timestamps = Object.keys(p.T2M).sort();
-    if (timestamps.length === 0) {
-      throw new Error("Empty hourly series from NASA POWER API.");
-    }
-
-    const steps = [];
-    const K = 273.15;
-    const sigma = 5.670374e-8;
-
-    for (const ts of timestamps) {
-      const year = parseInt(ts.slice(0, 4), 10);
-      const month = parseInt(ts.slice(4, 6), 10) - 1;
-      const day = parseInt(ts.slice(6, 8), 10);
-      const hour = parseInt(ts.slice(8, 10), 10);
-
-      const dUtc = Date.UTC(year, month, day);
-      const startOfYearUtc = Date.UTC(year, 0, 1);
-      const dayOfYear = Math.floor((dUtc - startOfYearUtc) / (24 * 3600 * 1000)) + 1;
-
-      const T_air = (p.T2M[ts] != null && p.T2M[ts] !== -999) ? p.T2M[ts] : 10.0;
-      const solar = Math.max(0, (p.ALLSKY_SFC_SW_DWN && p.ALLSKY_SFC_SW_DWN[ts] !== -999) ? p.ALLSKY_SFC_SW_DWN[ts] : 0.0);
-      const wind = Math.max(0.2, (p.WS10M && p.WS10M[ts] !== -999) ? p.WS10M[ts] : 2.0);
-      const rh = Math.max(0.05, Math.min(1.0, ((p.RH2M && p.RH2M[ts] !== -999 ? p.RH2M[ts] : 70) / 100.0)));
-      const p_pa = ((p.PS && p.PS[ts] !== -999 ? p.PS[ts] : 101.325) * 1000.0);
-
-      const e_sat = 611.2 * Math.exp((17.67 * T_air) / (T_air + 243.5));
-      const e_a = rh * e_sat;
-      const q_air = (0.622 * e_a) / (p_pa - 0.378 * e_a);
-
-      let Q_lw = (p.ALLSKY_SFC_LW_DWN && p.ALLSKY_SFC_LW_DWN[ts] !== -999) ? p.ALLSKY_SFC_LW_DWN[ts] : null;
-      if (Q_lw == null || Q_lw <= 0) {
-        const cloud_pct = (p.CLOUD_AMT && p.CLOUD_AMT[ts] !== -999 ? p.CLOUD_AMT[ts] : 50);
-        const cl_tot = Math.max(0, Math.min(1.0, cloud_pct / 100.0));
-        const T_k = T_air + K;
-        const eps_clear = Math.min(0.85, 0.61 + 0.005 * Math.sqrt(Math.min(e_a, 2000)));
-        const f_cloud = 1.0 + 0.22 * (cl_tot * cl_tot);
-        Q_lw = eps_clear * f_cloud * sigma * Math.pow(T_k, 4);
-      }
-
-      const precipMmH = (p.PRECTOTCORR && p.PRECTOTCORR[ts] !== -999) ? p.PRECTOTCORR[ts] : 0.0;
-      const snowRate = (T_air <= 0.5 && precipMmH > 0) ? (precipMmH / 3600.0) : 0.0;
-
-      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const timeStr = `${dateStr} ${String(hour).padStart(2, '0')}:00`;
-
-      steps.push({
-        timeStr,
-        dateStr,
-        dayOfYear,
-        hourOfDay: hour,
-        T_air,
-        solar,
-        wind,
-        Q_lw,
-        q_air,
-        snowRate,
-        del_time: 3600.0
-      });
-    }
-
-    return { steps, data, provider: 'NASA POWER' };
-  }
-
-  /**
-   * Self-contained Physical-Stochastic Earth Climatology & Synoptic Weather Generator
-   * Generates continuous hourly astronomical solar radiation and synoptic weather variations
-   * for any latitude and longitude on Earth without requiring external network connectivity.
-   */
-  function generateSynopticClimateSeries(lat, lon, period = 'climatology') {
-    const phi = (lat * Math.PI) / 180.0;
-    const isNorth = lat >= 0;
-    const phaseShift = isNorth ? 0 : Math.PI;
-
-    // Calibrated zonal temperature profile, refined by global harmonics when available
-    const absLat = Math.abs(lat);
-    let tMean = 27.0 - 0.15 * absLat - 0.0035 * (absLat * absLat);
-    let tAmp = Math.max(1.5, 1.5 + 0.16 * absLat + 0.0006 * (absLat * absLat));
-    let baseWindMean = 2.6;
-    let harmParams = null;
-    if (globalHarmonicsCache) {
-      const harm = interpolateHarmonics(lat, lon, globalHarmonicsCache);
-      if (harm) {
-        harmParams = harm;
-        tMean = harm[0];
-        tAmp = Math.hypot(harm[1], harm[2]);
-        if (harm[8] > 0) baseWindMean = harm[8];
-      }
-    }
-
-    // Number of days to simulate
-    let totalDays = 365;
-    const now = new Date();
-    let startDate;
-
-    if (period === 'pastYear' || period === 'latestYear') {
-      const { startD, endD } = getHydrologicalYearDates(now);
-      startDate = startD;
-      totalDays = Math.round((endD.getTime() - startD.getTime()) / (86400 * 1000)) + 1;
-    } else if (period === 'climatology') {
-      const { startD, endD } = getHydrologicalYearDates(now);
-      startDate = startD;
-      totalDays = Math.round((endD.getTime() - startD.getTime()) / (86400 * 1000)) + 1;
-    } else if (period === 'recent30') {
-      totalDays = 30;
-      startDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 30));
-    } else if (period === 'forecast') {
-      totalDays = 14;
-      startDate = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() - 7));
-    } else if (period === '2024') {
-      startDate = new Date(Date.UTC(2024, 0, 1));
-    } else if (period === '2023') {
-      startDate = new Date(Date.UTC(2023, 0, 1));
-    } else {
-      startDate = new Date(Date.UTC(2024, 0, 1));
-    }
-
-    const steps = [];
-    const K = 273.15;
-    const sigma = 5.670374e-8;
-
-    for (let dIdx = 0; dIdx < totalDays; dIdx++) {
-      const dateObj = new Date(startDate.getTime() + dIdx * 86400 * 1000);
-      const yearStart = new Date(Date.UTC(dateObj.getUTCFullYear(), 0, 1));
-      const dayNum = Math.floor((dateObj - yearStart) / (86400 * 1000)) + 1;
-      const dateStr = dateObj.toISOString().split('T')[0];
-
-      let tSeason;
-      if (harmParams) {
-        const w1 = (2.0 * Math.PI) / 365.0;
-        const w2 = (4.0 * Math.PI) / 365.0;
-        const tDays = dayNum - 1;
-        tSeason = harmParams[0] + (harmParams[1] * Math.cos(w1 * tDays) + harmParams[2] * Math.sin(w1 * tDays))
-                               + (harmParams[3] * Math.cos(w2 * tDays) + harmParams[4] * Math.sin(w2 * tDays));
-      } else {
-        // Fallback zonal profile: summer peak in late July (day 205 in N hemisphere, day 23 in S hemisphere)
-        const peakDay = isNorth ? 205 : 23;
-        const annualAngle = ((2.0 * Math.PI * (dayNum - peakDay)) / 365.0);
-        tSeason = tMean + tAmp * Math.cos(annualAngle);
-      }
-
-      // Multi-scale synoptic perturbations (Rossby waves with 5.5-day and 11-day cycles)
-      const synopticWave = Math.sin((dIdx * 2.0 * Math.PI) / 5.5) * 3.2 + Math.sin((dIdx * 2.0 * Math.PI) / 11.0) * 1.8;
-      const isCyclone = synopticWave < -0.8;
-
-      const cloudCover = isCyclone ? 0.85 : Math.max(0.1, 0.35 + 0.25 * Math.sin(dIdx * 0.45));
-      const baseWind = isCyclone ? Math.max(5.5, baseWindMean * 1.8) : Math.max(0.8, baseWindMean + 1.1 * Math.sin(dIdx * 0.65));
-
-      // Solar declination for this day of year
-      const decl = (23.45 * Math.PI / 180.0) * Math.sin(((2.0 * Math.PI * (dayNum - 81)) / 365.0));
-
-      for (let h = 0; h < 24; h++) {
-        const hourAngle = ((h - 12) * 15.0 * Math.PI) / 180.0;
-        const sinElev = Math.sin(phi) * Math.sin(decl) + Math.cos(phi) * Math.cos(decl) * Math.cos(hourAngle);
-
-        // Top-of-atmosphere and surface solar radiation
-        let solar = 0.0;
-        if (sinElev > 0) {
-          const toa = 1361.0 * sinElev;
-          const transmittance = 0.72 * (1.0 - 0.75 * (cloudCover * cloudCover));
-          solar = Math.max(0.0, toa * transmittance);
-        }
-
-        // Diurnal thermal wave peaking at 15:00
-        const diurnal = 3.2 * Math.sin(((h - 9) * 15.0 * Math.PI) / 180.0) * (1.0 - 0.45 * cloudCover);
-        const tAir = Math.round((tSeason + synopticWave + diurnal) * 10) / 10;
-        const wind = Math.max(0.5, Math.round((baseWind + 0.8 * Math.sin((h * Math.PI) / 12)) * 10) / 10);
-
-        // Relative humidity (higher during storm or at night, lower at noon)
-        const rh = Math.max(0.2, Math.min(0.95, (isCyclone ? 0.85 : 0.65 - 0.15 * Math.sin(((h - 9) * 15.0 * Math.PI) / 180.0))));
-        const pPa = 101325.0 - (isCyclone ? 1500.0 : -1000.0);
-
-        const eSat = 611.2 * Math.exp((17.67 * tAir) / (tAir + 243.5));
-        const eA = rh * eSat;
-        const qAir = (0.622 * eA) / (pPa - 0.378 * eA);
-
-        const tK = tAir + K;
-        const epsClear = Math.min(0.85, 0.61 + 0.005 * Math.sqrt(Math.min(eA, 2000)));
-        const fCloud = 1.0 + 0.22 * (cloudCover * cloudCover);
-        const qLw = epsClear * fCloud * sigma * Math.pow(tK, 4);
-
-        const isPrecip = isCyclone && Math.sin(h * 0.8) > 0.2;
-        const precipMmH = isPrecip ? (1.5 + Math.sin(h) * 1.0) : 0.0;
-        const snowRate = (tAir <= 0.5 && precipMmH > 0) ? (precipMmH / 3600.0) : 0.0;
-
-        // Formatted date and time strings
-        const timeStr = `${dateStr} ${String(h).padStart(2, '0')}:00`;
-
-        steps.push({
-          timeStr,
-          dateStr,
-          dayOfYear: dayNum,
-          hourOfDay: h,
-          T_air: tAir,
-          solar: Math.round(solar),
-          wind,
-          Q_lw: Math.round(qLw),
-          q_air: Math.round(qAir * 100000) / 100000,
-          snowRate: Math.round(snowRate * 1000000) / 1000000,
-          del_time: 3600.0
-        });
-      }
-    }
-
-    return { steps, provider: 'Offline Climatology' };
-  }
 
   async function handleFetchApiWeather() {
     const lat = parseFloat(UI.apiLat.value);
@@ -3039,18 +1274,19 @@
 
     const hydroRange = getHydrologicalYearDates();
     const cacheId = (period === 'pastYear' || period === 'latestYear')
-      ? `api:${lat.toFixed(2)}:${lon.toFixed(2)}:${period}:${hydroRange.startYear}-${hydroRange.endYear}`
-      : `api:${lat.toFixed(2)}:${lon.toFixed(2)}:${period}`;
+      ? `api-v2:${lat.toFixed(2)}:${lon.toFixed(2)}:${period}:${hydroRange.startYear}-${hydroRange.endYear}`
+      : `api-v2:${lat.toFixed(2)}:${lon.toFixed(2)}:${period}`;
     UI.btnFetchApi.disabled = true;
 
     try {
       let steps;
       let fromLocalCache = false;
       let providerName = 'Open-Meteo ERA5';
+      let filledValues = 0;
 
       if (period === 'climatology') {
         showApiStatus(`Synthesizing annual meteorological series from offline Earth climatology for (${lat.toFixed(2)}°, ${lon.toFixed(2)}°)...`, "offline");
-        const climResult = generateSynopticClimateSeries(lat, lon, 'climatology');
+        const climResult = generateSynopticClimateSeries(lat, lon, 'climatology', globalHarmonicsCache);
         steps = climResult.steps;
         providerName = 'Offline Climatology';
         await WeatherCache.set(cacheId, steps, { lat, lon, period, source: providerName });
@@ -3060,6 +1296,7 @@
           const netResult = await fetchOpenMeteoSeries(lat, lon, period);
           steps = netResult.steps;
           providerName = 'Open-Meteo ERA5';
+          filledValues = netResult.filledValues || 0;
           await WeatherCache.set(cacheId, steps, { lat, lon, period, source: providerName });
         } catch (openMeteoErr) {
           console.warn("Open-Meteo failed, attempting fallback to NASA POWER:", openMeteoErr);
@@ -3068,6 +1305,7 @@
             const nasaResult = await fetchNasaPowerSeries(lat, lon, period);
             steps = nasaResult.steps;
             providerName = 'NASA POWER';
+            filledValues = nasaResult.filledValues || 0;
             await WeatherCache.set(cacheId, steps, { lat, lon, period, source: providerName });
           } catch (nasaErr) {
             console.warn("NASA POWER failed, attempting offline cache fallback:", nasaErr);
@@ -3080,7 +1318,7 @@
             } else {
               // Self-contained Earth climatology generator fallback
               showApiStatus(`APIs unreachable and no cache found. Synthesizing series using offline Earth climatology for (${lat.toFixed(2)}°, ${lon.toFixed(2)}°)...`, "offline");
-              const climResult = generateSynopticClimateSeries(lat, lon, period);
+              const climResult = generateSynopticClimateSeries(lat, lon, period, globalHarmonicsCache);
               steps = climResult.steps;
               providerName = 'Offline Climatology';
               await WeatherCache.set(cacheId, steps, { lat, lon, period, source: providerName });
@@ -3090,7 +1328,10 @@
       }
 
       if (!fromLocalCache && period !== 'climatology') {
-        showApiStatus(`Received ${steps.length} hours of weather data (${providerName}). Running FLake WebAssembly simulation...`, "");
+        const gapNote = filledValues > 0
+          ? ` ${filledValues.toLocaleString()} missing values were filled from neighbouring hours.`
+          : '';
+        showApiStatus(`Received ${steps.length} hours of weather data (${providerName}).${gapNote} Running FLake WebAssembly simulation...`, filledValues > 0 ? "info" : "");
       }
 
       // Initial conditions adaptive to starting season and air temperature
@@ -3111,7 +1352,12 @@
         Tsnow: 0.0
       };
 
-      const res = engine.runTimeSeries(steps, { depth: state.lakeDepth, extinWater: state.waterClarity }, initState);
+      const res = engine.runTimeSeries(steps, {
+        depth: state.lakeDepth,
+        fetch: DEFAULT_FETCH_M,
+        extinWater: state.waterClarity,
+        lat
+      }, initState);
 
       state.isDatasetMode = true;
       state.datasetSeries = steps;
@@ -3247,35 +1493,6 @@
     if (UI.valWind && state.isDatasetMode) UI.valWind.textContent = `${wnd.toFixed(1)} m/s`;
   }
 
-  function getDepthTickInterval(D) {
-    if (D <= 8) return 1;
-    if (D <= 15) return 2;
-    if (D <= 35) return 5;
-    if (D <= 80) return 10;
-    if (D <= 200) return 25;
-    if (D <= 500) return 50;
-    if (D <= 1000) return 100;
-    return 200;
-  }
-
-  /**
-   * Determine scale ceiling and tick values for the secondary ice thickness axis.
-   * Keeps ticks round, legible, and formatted in centimeters.
-   */
-  function getIceAxisScale(maxIceM) {
-    let maxM = 0.5; // default 50cm scale if no ice
-    if (maxIceM != null && maxIceM > 0.001) {
-      if (maxIceM <= 0.20) maxM = 0.20;
-      else if (maxIceM <= 0.40) maxM = 0.40;
-      else if (maxIceM <= 0.60) maxM = 0.60;
-      else if (maxIceM <= 1.00) maxM = 1.00;
-      else if (maxIceM <= 1.50) maxM = 1.50;
-      else if (maxIceM <= 2.00) maxM = 2.00;
-      else maxM = Math.ceil(maxIceM * 2) / 2;
-    }
-    const ticksCm = [0, Math.round((maxM / 2) * 100), Math.round(maxM * 100)];
-    return { maxM, ticksCm };
-  }
 
   function updateLakeDepth(depth, updateInput = true, updateSlider = true) {
     const d = Math.max(0.5, Math.min(2500, depth));
@@ -4323,16 +2540,54 @@
     }
   }
 
+  // Redraw only when something may have changed: after any user interaction, a resize,
+  // a simulation step, or a change of the data being shown. Idle tabs then cost nothing.
+  let renderDirty = true;
+  let renderUntil = 0; // keep drawing briefly after an event, so CSS transitions settle
+  let lastRenderKey = '';
+  let lastRenderHistory = null;
+  let lastRenderCalc = null;
+
+  function requestRender() {
+    renderDirty = true;
+    renderUntil = performance.now() + 600;
+  }
+
+  ['pointermove', 'pointerdown', 'pointerup', 'pointerleave', 'click', 'input', 'change', 'keydown', 'wheel']
+    .forEach(type => document.addEventListener(type, requestRender, { capture: true, passive: true }));
+  window.addEventListener('resize', requestRender);
+  if (window.ResizeObserver) {
+    const canvasResizeObserver = new ResizeObserver(requestRender);
+    document.querySelectorAll('canvas').forEach(c => {
+      if (c.parentElement) canvasResizeObserver.observe(c.parentElement);
+    });
+  }
+
+  function renderKey() {
+    return [
+      state.activeTab, state.isRunning, state.history.length, state.datasetIndex,
+      state.hoverHistoryIndex, engine.simulatedHours, engine.lakeDepth, state.isDatasetMode
+    ].join('|');
+  }
+
   function animationLoop(timestamp) {
     if (state.activeTab === 'simulation' && state.isRunning && engine.isReady) {
       const interval = 1000 / state.speed;
       if (!state.lastStepTime || timestamp - state.lastStepTime >= interval) {
         stepSimulation();
         state.lastStepTime = timestamp;
+        renderDirty = true;
       }
     }
 
-    renderAll();
+    const key = renderKey();
+    if (renderDirty || timestamp < renderUntil || key !== lastRenderKey || state.history !== lastRenderHistory || state.lastCalcResult !== lastRenderCalc) {
+      renderAll();
+      renderDirty = false;
+      lastRenderKey = key;
+      lastRenderHistory = state.history;
+      lastRenderCalc = state.lastCalcResult;
+    }
     requestAnimationFrame(animationLoop);
   }
 
@@ -4996,26 +3251,9 @@
       UI.customTimestepSelect.addEventListener('change', (e) => {
         const delTime = parseFloat(e.target.value);
         if (state.customParsedData && state.customParsedData.steps) {
-          const isHourly = delTime === 3600;
-          const isThreeHourly = delTime === 10800;
-          state.customParsedData.steps.forEach((s, idx) => {
-            s.del_time = delTime;
-            if (isHourly) {
-              s.hourOfDay = idx % 24;
-              s.dayOfYear = Math.floor(idx / 24) % 365 + 1;
-              s.timeStr = `Day ${s.dayOfYear}, ${String(s.hourOfDay).padStart(2, '0')}:00`;
-            } else if (isThreeHourly) {
-              s.hourOfDay = (idx * 3) % 24;
-              s.dayOfYear = Math.floor((idx * 3) / 24) % 365 + 1;
-              s.timeStr = `Day ${s.dayOfYear}, ${String(s.hourOfDay).padStart(2, '0')}:00`;
-            } else {
-              s.hourOfDay = 12;
-              s.dayOfYear = (idx % 365) + 1;
-              s.timeStr = `Day ${idx + 1}`;
-            }
-          });
+          assignCustomStepTiming(state.customParsedData.steps, delTime);
           if (UI.customStepDetected) {
-            UI.customStepDetected.textContent = isHourly ? 'Hourly (1h)' : (isThreeHourly ? '3-Hourly (3h)' : 'Daily (24h)');
+            UI.customStepDetected.textContent = CUSTOM_STEP_LABELS[delTime] || `${delTime} s`;
           }
         }
       });
@@ -5403,7 +3641,8 @@
       if (UI.apiPeriod) {
         const hydroOpt = UI.apiPeriod.querySelector('option[value="pastYear"]');
         if (hydroOpt) {
-          hydroOpt.textContent = `Latest Hydrological Year (${hydroRange.startYear}-10-01 to ${hydroRange.endYear}-09-30 - 8,760 hrs)`;
+          const hydroHours = Math.round((hydroRange.endD - hydroRange.startD) / 3.6e6);
+          hydroOpt.textContent = `Latest Hydrological Year (${hydroRange.startYear}-10-01 to ${hydroRange.endYear}-09-30 - ${hydroHours.toLocaleString('en-US')} hrs)`;
         }
       }
 
@@ -5520,7 +3759,12 @@
       generateSynopticClimateSeries,
       getDepthTickInterval,
       getIceAxisScale,
-      getHistoryIndexFromCoords
+      getHistoryIndexFromCoords,
+      isLeapYear,
+      detectCloudScale,
+      detectCustomTimestep,
+      assignCustomStepTiming,
+      fillForcingGaps
     });
   }
 

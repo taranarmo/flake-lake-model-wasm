@@ -14,7 +14,7 @@ Core Fortran Model: **[https://github.com/taranarmo/flake-lake-model](https://gi
 [FLake](https://github.com/taranarmo/flake-lake-model) is a bulk two-layer lake model based on the concept of **self-similarity** of the temperature-depth curve. It was developed by Dr. Dmitrii Mironov and collaborators at the German Weather Service (Deutscher Wetterdienst, DWD) and the Leibniz Institute of Freshwater Ecology and Inland Fisheries (IGB Berlin), and is used operationally in numerical weather prediction (ICON, COSMO, ECMWF IFS) and climate modeling worldwide.
 
 ### Key Highlights of the Modernized Site:
-- **Zero-Backend Architecture**: The original CGI-based model runner (`_model?LAT=...`) has been replaced with a 100% client-side WebAssembly simulation compiled via **LFortran 0.68.0**. No server backend, database, or CGI scripts required.
+- **Zero-Backend Architecture**: The original CGI-based model runner (`_model?LAT=...`) has been replaced with a 100% client-side WebAssembly simulation compiled via **LFortran** (0.69.0 as pinned by `flake.lock`). No server backend, database, or CGI scripts required.
 - **In-Browser JupyterLite Lab (`jupyter/`)**: Bundles both **Fortran** (`xeus-lfortran`) and **Python** (`xeus-python` with `numpy` and `matplotlib`) WebAssembly kernels from `emscripten-forge-4x`, along with curated FLake notebooks for interactive Fortran physics, synthetic forcing generation, and visualization.
 - **Dedicated Online Model Subsection**: Located under [`model/`](model/) with interactive lake column visualizer, seasonal presets, atmospheric forcing sliders, time-series plotting, and a single-step ODE numerical calculator.
 - **Complete Information Architecture**: Recreates all original sections including Applications, Users directory (with instant search), Documentation & Routines, Useful Hints, Publications bibliography (with instant filter), Model Downloads, Verification Test Runs (tabbed interface for Heiligensee, Müggelsee, Stechlinsee), External-parameter datasets (GLDBv2), Observational datasets, Community links, and Forum.
@@ -72,10 +72,15 @@ This updates all `.html` pages and `.shtml` compatibility redirects in `<0.2 sec
 
 ## WebAssembly Model (`model/`)
 
-The interactive model lives in `model/` and runs 100% in the client's browser:
+The interactive model lives in `model/` and runs 100% in the client's browser. `model/` is the
+single source of truth for the simulator (`app.js`, `flake-engine.js`, `style.css`, `world-geo.js`,
+`flake.wasm`, `wasm-base64.js` and `data/`); there are no copies at the repository root, and
+`tests/data_integrity.test.js` fails if one reappears.
+
 - **Zero backend required**: Integrates the Fortran 90 lake equations directly in WebAssembly.
 - **Ultra-compact**: The compiled `flake.wasm` core is only **26.4 KB**.
-- **Offline / Portable**: Includes an automated Base64 fallback in `wasm-base64.js` so it can run even without an HTTP server under `file://`.
+- **Offline / Portable**: Includes a Base64 fallback in `wasm-base64.js` so it can run even without an HTTP server under `file://`. It is only loaded when fetching `flake.wasm` is not possible.
+- **Forcing physics**: Specific humidity and incoming longwave radiation are computed by the engine with FLake's own `SfcFlx_spechum` / `SfcFlx_lwradatm` (total cloud also used as low cloud, as in the CLI driver and the IGB online FLake), so every data source goes through one formula. The Coriolis parameter is set from the lake latitude in every run mode.
 - **Modes**:
   1. *Interactive Simulation*: Dynamic lake column visualizer, ice/snow growth, seasonal presets (Summer, Autumn Turnover, Winter Freezing, Spring Thaw, 365-Day Annual Cycle), and live time-series telemetry.
   2. *Direct ODE Calculator*: Exact single-step parameter inputs, numerical delta diff table ($\Delta T$, $\Delta h$), and JSON result export.
@@ -98,7 +103,7 @@ Open **[http://localhost:8000](http://localhost:8000)** in your browser.
 
 ## Building with Nix (Recommended)
 
-This repository includes a hermetic Nix Flake using the freshly merged `lfortran 0.68.0` package from Nixpkgs.
+This repository includes a hermetic Nix Flake using the `lfortran` package from Nixpkgs (0.69.0 as pinned by `flake.lock`).
 
 ### Build full website:
 ```bash
@@ -136,7 +141,7 @@ make all
 The Fortran 90 sources are located in `src/`.
 
 ### Prerequisites:
-- **LFortran 0.68.0** (via Nixpkgs or conda-forge)
+- **LFortran 0.69.0** (via Nixpkgs or conda-forge)
 - **LLVM Tools** (`llc` with `wasm32` target)
 - **LLD Linker** (`wasm-ld`)
 
@@ -146,10 +151,15 @@ The Fortran 90 sources are located in `src/`.
 make all
 
 # Or individually
-bash ./build.sh
+bash ./build.sh          # writes model/flake.wasm and model/wasm-base64.js
 uv run build_site.py
-node test_flake_wasm.js
+make test                # node --test tests/*.test.js + Python site tests
 ```
+
+The engine's accuracy test compares against the IGB online FLake run `01460140`
+(`tests/fixtures/igb_01460140/`). Ice thickness is reproduced exactly; open-water temperature
+differs by ~0.14 °C median because the IGB binaries used a modified thermocline shape function
+(see `docs/IGB_BENCHMARK.md` in the meta-project).
 
 ---
 
@@ -157,6 +167,7 @@ node test_flake_wasm.js
 
 The automated GitHub Actions workflow in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml):
 1. Sets up Nix with Flakes enabled via `cachix/install-nix-action`.
-2. Runs `nix build` to hermetically compile `flake.wasm`, execute the test suite, and render the static website.
+2. Runs `nix build` to hermetically compile `flake.wasm`, execute the test suite, and render the static website. This also runs on every pull request; only pushes to `master`/`main` deploy.
+   It also checks that the `flake-lake-model` flake input and git submodule pin the same commit (`scripts/check_model_pin.sh`) and warns when the committed `model/flake.wasm` is stale.
 3. Verifies artifact sizes.
 4. Deploys the static site directly to **GitHub Pages**.

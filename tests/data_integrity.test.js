@@ -1,31 +1,23 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 
-function sha256(filePath) {
-  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-}
-
-describe('Root and model/ runtime artifact sync', () => {
-  it('keeps shared JS, CSS, and WASM assets byte-identical between root and model/', () => {
-    for (const rel of ['app.js', 'flake-engine.js', 'style.css', 'world-geo.js', 'wasm-base64.js', 'flake.wasm']) {
-      const rootFile = path.join(ROOT, rel);
-      const modelFile = path.join(ROOT, 'model', rel);
-      assert.ok(fs.existsSync(rootFile), `Missing root file: ${rel}`);
-      assert.ok(fs.existsSync(modelFile), `Missing model/ file: ${rel}`);
-      assert.equal(sha256(rootFile), sha256(modelFile), `${rel} drifted between root and model/${rel}`);
+describe('Single source of truth for the web simulator', () => {
+  it('keeps runtime files only under model/, not duplicated at the repository root', () => {
+    for (const rel of ['app.js', 'flake-engine.js', 'style.css', 'world-geo.js', 'wasm-base64.js', 'flake.wasm', 'data']) {
+      assert.ok(fs.existsSync(path.join(ROOT, 'model', rel)), `Missing model/${rel}`);
+      assert.ok(!fs.existsSync(path.join(ROOT, rel)), `${rel} must not be duplicated at the root; edit model/${rel}`);
     }
   });
 });
 
 describe('Bundled scientific and site JSON datasets', () => {
   it('validates world-geo.js land polygons', () => {
-    const code = fs.readFileSync(path.join(ROOT, 'world-geo.js'), 'utf8');
+    const code = fs.readFileSync(path.join(ROOT, 'model', 'world-geo.js'), 'utf8');
     const ctx = { globalThis: {} };
     ctx.globalThis = ctx;
     vm.runInNewContext(code, ctx);

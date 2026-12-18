@@ -13,7 +13,6 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 CGI_DIR = os.path.join(ROOT_DIR, "igb-flake-setup/000flake/flake/cgi-bin")
 OUTPUT_DIR_MODEL = os.path.join(ROOT_DIR, "model/data/perpetual")
-OUTPUT_DIR_ROOT = os.path.join(ROOT_DIR, "data/perpetual")
 
 BENCHMARK_LAKES = [
     {
@@ -240,7 +239,6 @@ def process_file(source_path):
 
 def main():
     os.makedirs(OUTPUT_DIR_MODEL, exist_ok=True)
-    os.makedirs(OUTPUT_DIR_ROOT, exist_ok=True)
 
     catalog = []
 
@@ -273,11 +271,8 @@ def main():
 
         filename = f"{lake['id']}.json"
         dest_model = os.path.join(OUTPUT_DIR_MODEL, filename)
-        dest_root = os.path.join(OUTPUT_DIR_ROOT, filename)
 
         with open(dest_model, "w", encoding="utf-8") as f:
-            json.dump(lake_record, f, separators=(',', ':'))
-        with open(dest_root, "w", encoding="utf-8") as f:
             json.dump(lake_record, f, separators=(',', ':'))
 
         size_kb = os.path.getsize(dest_model) / 1024.0
@@ -290,10 +285,7 @@ def main():
 
     # Save index.json
     index_model = os.path.join(OUTPUT_DIR_MODEL, "index.json")
-    index_root = os.path.join(OUTPUT_DIR_ROOT, "index.json")
     with open(index_model, "w", encoding="utf-8") as f:
-        json.dump(catalog, f, indent=2)
-    with open(index_root, "w", encoding="utf-8") as f:
         json.dump(catalog, f, indent=2)
 
     print(f"\nGenerated perpetual catalog index with {len(catalog)} lakes in {OUTPUT_DIR_MODEL}/index.json")

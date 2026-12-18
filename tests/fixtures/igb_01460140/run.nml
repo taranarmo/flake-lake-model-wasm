@@ -1,0 +1,27 @@
+&SIMULATION_PARAMS
+del_time_lk   = 10800.0,
+time_step_number = 2920,
+save_interval_n  = 1,        
+T_wML_in = 3.17869863013699,
+T_bot_in = 3.17869863013699,
+h_ML_in = 0,
+/
+&METEO
+z_wind_m(1) = 10.00,
+z_Taqa_m(1) =  2.00,
+z_Tw_m(1)   =  0.00,
+meteofile = '01460140',
+outputfile = '01460140.rslt',
+/
+&LAKE_PARAMS
+depth_w_lk = 7.5,
+fetch_lk    = 2E+03,        
+depth_bs_lk = 3.0,          
+T_bs_lk     = 4.0,          
+latitude_lk = 49,
+/
+&TRANSPARENCY
+nband_optic =     1,             
+frac_optic =      1,             
+extincoef_optic = 1,
+/

@@ -38,8 +38,13 @@ BUILD_ARGS=(
   --output-dir "${OUT_DIR}"
 )
 
+# Pinned to the last known-good versions; keep in sync with jupyter/environment.yml.
+JUPYTERLITE_CORE_VERSION="${JUPYTERLITE_CORE_VERSION:-0.8.8}"
+JUPYTERLITE_XEUS_VERSION="${JUPYTERLITE_XEUS_VERSION:-7.1.0}"
+
 if command -v uvx >/dev/null 2>&1; then
-  (cd "${STAGE_DIR}" && uvx --with jupyterlite-xeus --with jupyter-server --from jupyterlite-core jupyter lite build "${BUILD_ARGS[@]}")
+  (cd "${STAGE_DIR}" && uvx --with "jupyterlite-xeus==${JUPYTERLITE_XEUS_VERSION}" --with jupyter-server \
+    --from "jupyterlite-core==${JUPYTERLITE_CORE_VERSION}" jupyter lite build "${BUILD_ARGS[@]}")
 elif command -v jupyter >/dev/null 2>&1; then
   (cd "${STAGE_DIR}" && jupyter lite build "${BUILD_ARGS[@]}")
 else

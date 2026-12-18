@@ -3,22 +3,19 @@ name: Build FLake WASM & Deploy to GitHub Pages
 on:
   push:
     branches: [ "master", "main" ]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  # Compiles flake.wasm, runs the JS + Python test suites (inside `nix build`) and renders the site.
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -32,8 +29,11 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Build WebAssembly & Website via Nix
-        run: nix build
+      - name: Check that the flake input and the git submodule pin the same flake-lake-model commit
+        run: bash ./scripts/check_model_pin.sh
+
+      - name: Build WebAssembly & Website via Nix (runs the test suites)
+        run: nix build -L
 
       - name: Verify build artifacts
         run: |
@@ -42,7 +42,12 @@ jobs:
           test -s result/model/flake.wasm
           test -s result/model/wasm-base64.js
           echo "WebAssembly binary size: $(wc -c < result/model/flake.wasm) bytes"
-          echo "Artifact verification passed!"
+
+      - name: Check committed model/flake.wasm matches the fresh build
+        run: |
+          if ! cmp -s result/model/flake.wasm model/flake.wasm; then
+            echo "::warning::model/flake.wasm is out of date with the Fortran sources; run ./build.sh and commit model/flake.wasm and model/wasm-base64.js"
+          fi
 
       - name: Prepare Pages directory
         run: |
@@ -65,15 +70,26 @@ jobs:
           test -s _site/jupyter/xeus/kernels.json
           test -s _site/jupyter/xeus/flake-jupyterlite/bin/xlfortran.wasm
 
-      - name: Setup GitHub Pages
-        if: ${{ !env.ACT }}
-        uses: actions/configure-pages@v5
-
       - name: Upload GitHub Pages artifact
-        if: ${{ !env.ACT }}
+        if: ${{ github.event_name != 'pull_request' && !env.ACT }}
         uses: actions/upload-pages-artifact@v3
         with:
           path: '_site'
+
+  deploy:
+    if: ${{ github.event_name != 'pull_request' }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Setup GitHub Pages
+        if: ${{ !env.ACT }}
+        uses: actions/configure-pages@v5
 
       - name: Deploy to GitHub Pages
         if: ${{ !env.ACT }}

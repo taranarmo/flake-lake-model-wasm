@@ -1,9 +1,11 @@
 name: flake-jupyterlite
+# Versions pinned to the last known-good build. Bump deliberately and rebuild with
+# `make jupyterlite`; the xeus-lfortran kernel's Fortran dialect follows its LFortran version.
 channels:
   - https://prefix.dev/emscripten-forge-4x
   - https://prefix.dev/conda-forge
 dependencies:
-  - xeus-lfortran
-  - xeus-python
-  - numpy
-  - matplotlib
+  - xeus-lfortran=0.66.0
+  - xeus-python=0.19.0
+  - numpy=2.5.4
+  - matplotlib=3.11.2

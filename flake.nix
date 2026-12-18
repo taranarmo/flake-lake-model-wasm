@@ -36,6 +36,7 @@
               pkgs.coreutils
             ];
 
+            # Keep in sync with build.sh (same modules, same steps).
             buildPhase = ''
               runHook preBuild
 
@@ -95,9 +96,7 @@ EOF
             buildPhase = ''
               runHook preBuild
 
-              # Copy freshly built WASM artifacts from flake-wasm
-              cp ${flake-wasm}/flake.wasm ./flake.wasm
-              cp ${flake-wasm}/wasm-base64.js ./wasm-base64.js
+              # Replace the committed WASM artifacts in model/ with the freshly built ones
               cp ${flake-wasm}/flake.wasm ./model/flake.wasm
               cp ${flake-wasm}/wasm-base64.js ./model/wasm-base64.js
 

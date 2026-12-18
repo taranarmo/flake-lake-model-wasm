@@ -18,11 +18,12 @@ site:
 	uv run build_site.py
 
 test:
+	bash ./scripts/check_model_pin.sh
 	node --test tests/*.test.js
 	uv run python -m unittest discover -s tests -p "test_*.py" -v
 
 clean:
-	rm -rf _site _jupyterlite result src/*.mod src/*.o src/*.ll
+	rm -rf _site _jupyterlite result
 
 serve: site
 	uv run python scripts/serve.py _site 8000

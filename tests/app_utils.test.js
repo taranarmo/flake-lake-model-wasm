@@ -5,12 +5,18 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const FLakeEngine = require(path.join(ROOT, 'flake-engine.js'));
+const FLakeEngine = require(path.join(ROOT, 'model', 'flake-engine.js'));
 
 let appApi = null;
 
+// Scripts model/index.html loads before app.js, in order.
+const APP_SCRIPTS = [
+  'lib/format.js', 'lib/time.js', 'lib/catalog.js', 'lib/chart-scales.js',
+  'lib/forcing-io.js', 'lib/climate.js', 'lib/providers.js', 'ui/geo-picker.js'
+];
+
 before(() => {
-  const code = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  const code = fs.readFileSync(path.join(ROOT, 'model', 'app.js'), 'utf8');
   let captured = null;
 
   const sandbox = {
@@ -49,7 +55,13 @@ before(() => {
     }
   };
   sandbox.globalThis = sandbox;
-  vm.runInNewContext(code, sandbox, { filename: 'app.js' });
+  vm.createContext(sandbox);
+  // Same load order as model/index.html
+  for (const lib of APP_SCRIPTS) {
+    const libPath = path.join(ROOT, 'model', lib);
+    vm.runInContext(fs.readFileSync(libPath, 'utf8'), sandbox, { filename: lib });
+  }
+  vm.runInContext(code, sandbox, { filename: 'app.js' });
   assert.ok(captured, 'app.js test hook should capture exported helpers');
   appApi = captured;
 });
@@ -247,18 +259,33 @@ describe('app.js custom meteorological text parser (parseMeteorologicalText)', (
     assert.equal(r4.steps[0].T_air, 20);
   });
 
-  it('parses CSV with headers, RH percentage, and cloud percentage/oktas', () => {
+  it('parses CSV with headers, RH percentage, and cloud percentage', () => {
     const csv = [
       'step,solar,temp,rh,wind,cloud',
       '1,400,20,65,3.0,50',
-      '2,200,15,0.8,2.5,4'
+      '2,200,15,0.8,2.5,40'
     ].join('\n');
 
     const res = appApi.parseMeteorologicalText(csv, 'custom.csv');
     assert.equal(res.detectedFormat, 'CSV (with header)');
     assert.equal(res.rowCount, 2);
-    assert.ok(res.steps[0].q_air > 0.005 && res.steps[0].q_air < 0.02);
-    assert.ok(res.steps[0].Q_lw > 200 && res.steps[0].Q_lw < 500);
+    // Vapour pressure (hPa) from RH 65 % at 20 C: 0.65 * 23.4 hPa
+    assert.ok(Math.abs(res.steps[0].ea - 15.2) < 0.2, `ea=${res.steps[0].ea}`);
+    assert.equal(res.steps[0].cl, 0.5);
+    assert.equal(res.steps[1].cl, 0.4);
+    // Longwave and specific humidity are left to the engine (FLake SfcFlx routines)
+    assert.equal(res.steps[0].Q_lw, undefined);
+  });
+
+  it('chooses the cloud-cover unit once per file', () => {
+    assert.equal(appApi.detectCloudScale([0, 0.4, 1.0]), 1);
+    assert.equal(appApi.detectCloudScale([0, 3, 8]), 8);
+    assert.equal(appApi.detectCloudScale([0, 3, 9, 10]), 10);
+    assert.equal(appApi.detectCloudScale([0, 30, 100]), 100);
+    // Oktas file: 4 must mean half cover, not 4 %
+    const r = appApi.parseMeteorologicalText('100 10 8 2 4\n0 9 8 2 8', 'oktas.dat');
+    assert.equal(r.steps[0].cl, 0.5);
+    assert.equal(r.steps[1].cl, 1.0);
   });
 
   it('parses semicolon CSV and TSV files', () => {
@@ -276,5 +303,86 @@ describe('app.js custom meteorological text parser (parseMeteorologicalText)', (
   it('throws descriptive errors on empty or invalid files', () => {
     assert.throws(() => appApi.parseMeteorologicalText('! only comments\n# nothing'), /empty or contains only comments/i);
     assert.throws(() => appApi.parseMeteorologicalText('1,2'), /No numerical forcing records/i);
+  });
+});
+
+describe('custom upload timestep handling', () => {
+  const diurnal = (stepsPerDay, days) => Array.from({ length: stepsPerDay * days }, (_, i) => {
+    const hour = (i % stepsPerDay) * (24 / stepsPerDay);
+    return { solar: hour >= 6 && hour <= 18 ? 500 : 0 };
+  });
+
+  it('detects hourly, 3-hourly and daily series from the diurnal solar cycle', () => {
+    assert.equal(appApi.detectCustomTimestep(diurnal(24, 5)), 3600);
+    assert.equal(appApi.detectCustomTimestep(diurnal(8, 10)), 10800);
+    assert.equal(appApi.detectCustomTimestep(Array.from({ length: 60 }, () => ({ solar: 200 }))), 86400);
+  });
+
+  it('uses file-name hints, with 3-hour names not mistaken for hourly', () => {
+    assert.equal(appApi.detectCustomTimestep([], 'station_3-hour.dat'), 10800);
+    assert.equal(appApi.detectCustomTimestep([], 'station_3h.csv'), 10800);
+    assert.equal(appApi.detectCustomTimestep([], 'station_hourly.csv'), 3600);
+    assert.equal(appApi.detectCustomTimestep([], 'station_1h.csv'), 3600);
+    assert.equal(appApi.detectCustomTimestep([], 'daily_means.dat'), 86400);
+  });
+
+  it('assigns clock fields consistently for each timestep', () => {
+    const steps = Array.from({ length: 10 }, () => ({}));
+    appApi.assignCustomStepTiming(steps, 10800);
+    assert.equal(steps[0].hourOfDay, 0);
+    assert.equal(steps[7].hourOfDay, 21);
+    assert.equal(steps[8].hourOfDay, 0);
+    assert.equal(steps[8].dayOfYear, 2);
+    assert.ok(steps.every(s => s.del_time === 10800));
+
+    appApi.assignCustomStepTiming(steps, 86400);
+    assert.equal(steps[9].dayOfYear, 10);
+    assert.equal(steps[9].hourOfDay, 12);
+  });
+});
+
+describe('weather API gap handling and calendar', () => {
+  it('fills missing values from neighbours and counts them', () => {
+    const out = appApi.fillForcingGaps({ T: [null, 2, null, null, 5], snow: [null, null] }, { snow: 0 });
+    assert.deepEqual(Array.from(out.T), [2, 2, 2, 2, 5]);
+    assert.deepEqual(Array.from(out.snow), [0, 0]);
+    assert.equal(out.filledCount, 3);
+  });
+
+  it('refuses a column with no data and no default', () => {
+    assert.throws(() => appApi.fillForcingGaps({ T_air: [null, null] }), /no valid values for T_air/);
+  });
+
+  it('handles leap years in date labels', () => {
+    assert.equal(appApi.isLeapYear(2024), true);
+    assert.equal(appApi.isLeapYear(1900), false);
+    assert.equal(appApi.isLeapYear(2000), true);
+    assert.equal(appApi.getSimulatedDateString(60, 0, 2024), 'Day 60 (Feb 29) 00:00');
+    assert.equal(appApi.getSimulatedDateString(60, 0, 2023), 'Day 60 (Mar 01) 00:00');
+    assert.equal(appApi.getSimulatedDateString(366, 0, 2024), 'Day 366 (Dec 31) 00:00');
+  });
+});
+
+describe('model/lib modules load standalone under Node', () => {
+  it('exposes pure helpers via require() without app.js', () => {
+    const lib = (f) => require(path.join(ROOT, 'model', 'lib', f));
+    const time = lib('time.js');
+    assert.equal(time.isLeapYear(2028), true);
+    const io = lib('forcing-io.js');
+    assert.equal(io.detectCloudScale([0, 5]), 8);
+    const providers = lib('providers.js');
+    assert.equal(typeof providers.fetchOpenMeteoSeries, 'function');
+    const climate = lib('climate.js');
+    const series = climate.generateSynopticClimateSeries(52.4, 13.6, 'climatology');
+    assert.ok(series.steps.length > 1000);
+    assert.ok(series.steps.every(st => st.ea > 0 && st.cl >= 0 && st.cl <= 1));
+  });
+
+  it('index.html loads every lib script before app.js, in the order the tests use', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'model', 'index.html'), 'utf8');
+    const srcs = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
+    const libs = srcs.filter(src => src.startsWith('lib/') || src.startsWith('ui/'));
+    assert.deepEqual(libs, APP_SCRIPTS);
+    assert.ok(srcs.indexOf('app.js') > srcs.indexOf(APP_SCRIPTS[APP_SCRIPTS.length - 1]));
   });
 });

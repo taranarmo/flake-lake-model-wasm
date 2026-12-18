@@ -4,6 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FLake Lake Model in WebAssembly (via LFortran)</title>
+  <!-- Only same-origin scripts; network access limited to the weather APIs the app queries.
+       'wasm-unsafe-eval' lets the page compile flake.wasm; inline style attributes need 'unsafe-inline';
+       file: keeps the offline (file://) mode working. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' file: 'wasm-unsafe-eval'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; connect-src 'self' https://archive-api.open-meteo.com https://api.open-meteo.com https://power.larc.nasa.gov; object-src 'none'; base-uri 'self'; form-action 'none'">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -525,8 +529,15 @@
                   </div>
                   <select id="custom-timestep-select" class="speed-select" style="width: 100%; font-size: 0.76rem;">
                     <option value="86400">Daily Step (86,400 s / 24 hours)</option>
+                    <option value="10800">3-Hourly Step (10,800 s / 3 hours)</option>
                     <option value="3600">Hourly Step (3,600 s / 1 hour)</option>
                   </select>
+                </div>
+                <div class="control-group" style="margin-top: 0.35rem;">
+                  <div class="control-label-row">
+                    <span class="control-label" style="font-size: 0.72rem;">Lake Latitude (°, sets the Coriolis parameter)</span>
+                  </div>
+                  <input type="number" id="custom-lat" class="api-input" min="-90" max="90" step="0.01" placeholder="Same as Location panel">
                 </div>
               </div>
 
@@ -922,7 +933,7 @@
   <!-- Footer -->
   <footer>
     <p>
-      FLake Lake Model in WebAssembly • Compiled with <a href="https://lfortran.org/" target="_blank" rel="noopener">LFortran 0.68.0</a>
+      FLake Lake Model in WebAssembly • Compiled with <a href="https://lfortran.org/" target="_blank" rel="noopener">LFortran</a>
       • Source model: <a href="http://www.flake.igb-berlin.de/old/sourcecodes.shtml" target="_blank" rel="noopener">FLake (IGB Berlin / DWD)</a>
       • Web App: <a href="https://github.com/taranarmo/flake-lake-model-wasm" target="_blank" rel="noopener">taranarmo/flake-lake-model-wasm</a>
       • Core Model: <a href="https://github.com/taranarmo/flake-lake-model" target="_blank" rel="noopener">taranarmo/flake-lake-model</a>
@@ -1018,8 +1029,16 @@
   <script src="world-geo.js"></script>
 
   <!-- Scripts -->
-  <script src="wasm-base64.js"></script>
+  <!-- wasm-base64.js (offline file:// fallback) is loaded on demand by flake-engine.js -->
   <script src="flake-engine.js"></script>
+  <script src="lib/format.js"></script>
+  <script src="lib/time.js"></script>
+  <script src="lib/catalog.js"></script>
+  <script src="lib/chart-scales.js"></script>
+  <script src="lib/forcing-io.js"></script>
+  <script src="lib/climate.js"></script>
+  <script src="lib/providers.js"></script>
+  <script src="ui/geo-picker.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

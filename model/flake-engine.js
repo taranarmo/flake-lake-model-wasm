@@ -3,11 +3,23 @@
  * Wrapper around FLake (Freshwater Lake model) compiled with LFortran.
  */
 
+/** Angular velocity of the Earth's rotation (rad/s). */
+const EARTH_OMEGA = 7.292115e-5;
+
+/** FLake bounds on the thermocline shape factor (flake_parameters.f90: C_T_min / C_T_max). */
+const C_T_MIN = 0.5;
+const C_T_MAX = 0.8;
+
 class FLakeEngine {
+  /** Coriolis parameter f = 2 Ω sin(φ) for a latitude in degrees. */
+  static coriolisFromLatitude(lat) {
+    return 2.0 * EARTH_OMEGA * Math.sin((lat * Math.PI) / 180.0);
+  }
+
   constructor() {
     this.instance = null;
     this.memory = null;
-    this.memView = null;
+    this._memView = null;
     this.ptrs = {};
     this.isReady = false;
 
@@ -21,6 +33,10 @@ class FLakeEngine {
     // Simulation time tracking
     this.dayOfYear = 150;        // starting ~ end of May
     this.hourOfDay = 12;
+    this.yearLength = 365;       // days; set to 366 by callers that know the year is a leap year
+
+    // Derived forcing of the most recent step (W/m2, kg/kg), for diagnostics and charts
+    this.lastForcing = { Q_lw: null, q_air: null };
 
     // Current state outputs
     this.state = {
@@ -38,6 +54,37 @@ class FLakeEngine {
   }
 
   /**
+   * DataView over the current WASM linear memory. Re-created when the memory has grown,
+   * because growth detaches the previous ArrayBuffer.
+   */
+  get memView() {
+    if (this.memory && (!this._memView || this._memView.buffer !== this.memory.buffer)) {
+      this._memView = new DataView(this.memory.buffer);
+    }
+    return this._memView;
+  }
+
+  /**
+   * Returns the Base64-encoded flake.wasm. Uses FLAKE_WASM_BASE64 if a script already defined it
+   * (Node tests require wasm-base64.js), otherwise injects wasm-base64.js into the page.
+   */
+  static async loadEmbeddedWasmBase64() {
+    const g = typeof globalThis !== 'undefined' ? globalThis : window;
+    if (g.FLAKE_WASM_BASE64) return g.FLAKE_WASM_BASE64;
+    if (typeof document !== 'undefined') {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'wasm-base64.js';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("wasm-base64.js could not be loaded"));
+        document.head.appendChild(script);
+      });
+      if (g.FLAKE_WASM_BASE64) return g.FLAKE_WASM_BASE64;
+    }
+    throw new Error("flake.wasm could not be fetched and FLAKE_WASM_BASE64 is missing.");
+  }
+
+  /**
    * Initializes WASM instance via fetch or base64 fallback.
    */
   async init() {
@@ -49,49 +96,50 @@ class FLakeEngine {
         exp: Math.exp,
         pow: Math.pow,
         _lcompilers_snprintf_alloc: () => 0,
-        _lcompilers_runtime_error_exit: (code) => console.error("FLake WASM runtime error exit:", code),
+        // A Fortran runtime error or STOP must abort the run instead of letting it
+        // continue with whatever happens to be in memory.
+        _lcompilers_runtime_error_exit: (code) => {
+          throw new Error(`FLake WASM runtime error (exit code ${code})`);
+        },
         _lcompilers_runtime_error: (msg) => console.error("FLake WASM runtime error:", msg),
-        exit: (code) => console.warn("FLake WASM exit called with code:", code)
+        exit: (code) => {
+          if (code !== 0) throw new Error(`FLake WASM exited with code ${code}`);
+        }
       }
     };
 
-    let wasmBytes = null;
+    let instance = null;
 
-    // Try fetching flake.wasm (works under HTTP/HTTPS)
+    // Preferred path under HTTP(S): stream-compile flake.wasm next to the page.
     try {
       if (typeof fetch === 'function' && typeof location !== 'undefined' && location.protocol !== 'file:') {
-        let response = await fetch('flake.wasm');
-        if (!response.ok) {
-          response = await fetch('../flake.wasm');
-        }
+        const response = await fetch('flake.wasm');
         if (response.ok) {
-          wasmBytes = await response.arrayBuffer();
+          const isWasmMime = (response.headers.get('Content-Type') || '').includes('application/wasm');
+          if (isWasmMime && WebAssembly.instantiateStreaming) {
+            ({ instance } = await WebAssembly.instantiateStreaming(response, imports));
+          } else {
+            ({ instance } = await WebAssembly.instantiate(await response.arrayBuffer(), imports));
+          }
         }
       }
     } catch (e) {
-      console.warn("Fetch failed, falling back to embedded Base64 WASM:", e);
+      console.warn("Fetching flake.wasm failed, falling back to embedded Base64 WASM:", e);
     }
 
-    // Fallback to embedded Base64 (works under file:// protocol without local server)
-    if (!wasmBytes) {
-      const b64 = (typeof window !== 'undefined' && window.FLAKE_WASM_BASE64) ||
-                  (typeof globalThis !== 'undefined' && globalThis.FLAKE_WASM_BASE64);
-      if (!b64) {
-        throw new Error("flake.wasm could not be fetched and window.FLAKE_WASM_BASE64 is missing.");
-      }
+    // Fallback (file:// pages, Node): the Base64 copy in wasm-base64.js, loaded only when needed.
+    if (!instance) {
+      const b64 = await FLakeEngine.loadEmbeddedWasmBase64();
       const binaryStr = atob(b64);
-      const len = binaryStr.length;
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
+      const bytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) {
         bytes[i] = binaryStr.charCodeAt(i);
       }
-      wasmBytes = bytes.buffer;
+      ({ instance } = await WebAssembly.instantiate(bytes.buffer, imports));
     }
 
-    const { instance } = await WebAssembly.instantiate(wasmBytes, imports);
     this.instance = instance;
     this.memory = instance.exports.memory;
-    this.memView = new DataView(this.memory.buffer);
 
     // Call global constructors
     if (instance.exports.__wasm_call_ctors) {
@@ -105,9 +153,12 @@ class FLakeEngine {
   }
 
   allocateMemory() {
-    const heapBase = this.instance.exports.__heap_base
-      ? this.instance.exports.__heap_base.value
-      : 67344;
+    // Engine-owned variables live just above the linker's heap base. Guessing a fixed
+    // address would risk overlapping the WASM stack, so require the export.
+    if (!this.instance.exports.__heap_base) {
+      throw new Error("flake.wasm does not export __heap_base; rebuild it with wasm-ld --export-all.");
+    }
+    const heapBase = this.instance.exports.__heap_base.value;
     let offset = Math.ceil(heapBase / 8) * 8 + 128;
 
     const allocDouble = (initialVal = 0.0) => {
@@ -149,7 +200,7 @@ class FLakeEngine {
       fetch: allocDouble(this.fetch),
       depth_bs: allocDouble(2.5),
       T_bs: allocDouble(277.15),      // 4 C sediment
-      par_Coriolis: allocDouble(1e-4), // ~45 deg N latitude
+      par_Coriolis: allocDouble(1e-4), // ~43 deg N; runs override it from the lake latitude
       del_time: allocDouble(this.timeStepSec),
 
       // Input prognostic states
@@ -200,6 +251,12 @@ class FLakeEngine {
     };
   }
 
+  /** Sets the Coriolis parameter from a latitude in degrees (no-op when lat is null). */
+  setLatitude(lat) {
+    if (lat == null || !Number.isFinite(lat)) return;
+    this.memView.setFloat64(this.ptrs.par_Coriolis, FLakeEngine.coriolisFromLatitude(lat), true);
+  }
+
   setLakeParameters({ depth, fetch, extinWater }) {
     if (depth != null) {
       this.lakeDepth = depth;
@@ -210,6 +267,9 @@ class FLakeEngine {
       this.memView.setFloat64(this.ptrs.fetch, fetch, true);
     }
     if (extinWater != null) {
+      // FLake divides by the extinction coefficient (flake_driver.incf: conv_equil_h_scale),
+      // so 0 would give Inf; see "Known Issues" in flake-lake-model/UPSTREAM_CHANGES.md.
+      extinWater = Math.max(1e-3, extinWater);
       this.extinWater = extinWater;
       this.memView.setFloat64(this.ptrs.opticpar_water + 88, extinWater, true);
     }
@@ -307,7 +367,7 @@ class FLakeEngine {
     if (!this.isReady) return this.state;
 
     const p = this.ptrs;
-    const mv = this.memView;
+    let mv = this.memView;
     const K = 273.15;
 
     const Tair = Math.max(-50, Math.min(50, forcing.T_air));
@@ -321,42 +381,44 @@ class FLakeEngine {
     let q_air = forcing.q_air;
     const exp = this.instance.exports;
 
+    // Water vapour pressure (hPa): given directly, or from relative humidity (default 70 %).
+    let eaHpa = forcing.ea != null ? forcing.ea : forcing.e_a;
+    if (eaHpa == null) {
+      const e_sat = 611.2 * Math.exp((17.67 * Tair) / (Tair + 243.5));
+      const rh = forcing.rh != null ? forcing.rh : 0.70;
+      eaHpa = (rh * e_sat) / 100.0;
+    }
+    const eaPa = eaHpa * 100.0;
+
     if (q_air == null) {
-      if (forcing.ea != null || forcing.e_a != null) {
-        const eaPa = (forcing.ea != null ? forcing.ea : forcing.e_a) * 100.0;
-        if (exp.__module_sfcflx_sfcflx_spechum) {
-          mv.setFloat64(p.sp_ea, eaPa, true);
-          mv.setFloat64(p.sp_Pa, P_a, true);
-          q_air = exp.__module_sfcflx_sfcflx_spechum(p.sp_ea, p.sp_Pa);
-        } else {
-          q_air = (0.622 * eaPa) / (P_a - 0.378 * eaPa);
-        }
+      if (exp.__module_sfcflx_sfcflx_spechum) {
+        mv.setFloat64(p.sp_ea, eaPa, true);
+        mv.setFloat64(p.sp_Pa, P_a, true);
+        q_air = exp.__module_sfcflx_sfcflx_spechum(p.sp_ea, p.sp_Pa);
       } else {
-        const e_sat = 611.2 * Math.exp((17.67 * Tair) / (Tair + 243.5));
-        const rh = forcing.rh != null ? forcing.rh : 0.70;
-        q_air = (0.622 * (rh * e_sat)) / (P_a - 0.378 * (rh * e_sat));
+        q_air = (0.622 * eaPa) / (P_a - 0.378 * eaPa);
       }
     }
 
+    // Incoming longwave radiation: use FLake's own parameterisation (SfcFlx_lwradatm),
+    // so every forcing source goes through the same formula as the IGB/DWD driver.
     if (Q_lw == null) {
-      if ((forcing.ea != null || forcing.e_a != null) && forcing.cl != null && exp.__module_sfcflx_sfcflx_lwradatm) {
-        const eaPa = (forcing.ea != null ? forcing.ea : forcing.e_a) * 100.0;
+      const cl = forcing.cl != null ? Math.max(0.0, Math.min(1.0, forcing.cl)) : 0.5;
+      if (exp.__module_sfcflx_sfcflx_lwradatm) {
         mv.setFloat64(p.lw_Ta, Tair + K, true);
         mv.setFloat64(p.lw_ea, eaPa, true);
-        mv.setFloat64(p.lw_cl, forcing.cl, true);
-        mv.setFloat64(p.lw_cl_low, -1.0, true);
-        const lw_atm = exp.__module_sfcflx_sfcflx_lwradatm(p.lw_Ta, p.lw_ea, p.lw_cl, p.lw_cl_low);
-        Q_lw = -lw_atm;
+        mv.setFloat64(p.lw_cl, cl, true);
+        // Low-level cloud fraction. Like the CLI driver (app/flake_cli.f90) and the IGB online
+        // FLake, treat all cloud as low cloud unless told otherwise; with this convention the
+        // engine reproduces the IGB reference ice exactly. Pass cl_low < 0 for "unknown".
+        mv.setFloat64(p.lw_cl_low, forcing.cl_low != null ? forcing.cl_low : cl, true);
+        Q_lw = -exp.__module_sfcflx_sfcflx_lwradatm(p.lw_Ta, p.lw_ea, p.lw_cl, p.lw_cl_low);
       } else {
-        const Tair_K = Tair + K;
-        const eaPa = (forcing.ea != null ? forcing.ea : (forcing.e_a != null ? forcing.e_a : 10.0)) * 100.0;
         const eps_clear = Math.min(0.85, 0.61 + 0.005 * Math.sqrt(Math.min(eaPa, 2000)));
-        const cl = forcing.cl != null ? forcing.cl : 0.5;
-        const f_cloud = 1.0 + 0.22 * (cl * cl);
-        const sigma = 5.670374e-8;
-        Q_lw = eps_clear * f_cloud * sigma * Math.pow(Tair_K, 4);
+        Q_lw = eps_clear * (1.0 + 0.22 * cl * cl) * 5.670374e-8 * Math.pow(Tair + K, 4);
       }
     }
+    this.lastForcing = { Q_lw, q_air };
 
     mv.setFloat64(p.P_a_in, P_a, true);
     mv.setFloat64(p.T_a_in, Tair + K, true);
@@ -378,6 +440,7 @@ class FLakeEngine {
       p.T_snow_out, p.T_ice_out, p.T_mnw_out, p.T_wML_out, p.T_bot_out, p.T_B1_out,
       p.C_T_out, p.h_snow_out, p.h_ice_out, p.h_ML_out, p.H_B1_out, p.T_sfc_n
     );
+    mv = this.memView; // memory may have grown during the call
 
     const Tsfc = mv.getFloat64(p.T_sfc_n, true) - K;
     const TwML = mv.getFloat64(p.T_wML_out, true) - K;
@@ -397,7 +460,7 @@ class FLakeEngine {
         Tmnw,
         Tbot,
         hML: Math.min(this.lakeDepth, Math.max(0, hML)),
-        CT: Math.min(0.9, Math.max(0.5, CT)),
+        CT: Math.min(C_T_MAX, Math.max(C_T_MIN, CT)),
         hice: Math.max(0, hice),
         Tice: Math.min(0, Tice),
         hsnow: Math.max(0, hsnow),
@@ -426,7 +489,7 @@ class FLakeEngine {
     const daysAdvanced = Math.floor(totalHours / 24);
     this.hourOfDay = totalHours % 24;
     if (daysAdvanced > 0) {
-      this.dayOfYear = ((this.dayOfYear - 1 + daysAdvanced) % 365) + 1;
+      this.dayOfYear = ((this.dayOfYear - 1 + daysAdvanced) % this.yearLength) + 1;
     }
 
     return this.state;
@@ -620,19 +683,19 @@ class FLakeEngine {
   /**
    * Runs an entire array of time steps sequentially in WASM.
    * @param {Array<Object>} series - Array of forcing objects
-   * @param {Object} [lakeParams] - Optional overrides for depth, fetch, extinWater
+   * @param {Object} lakeParams - { depth, fetch, extinWater, lat }. Pass all of them: a missing
+   *        value keeps whatever the previous run left in the engine. lat (degrees) sets the Coriolis
+   *        parameter for this run only; it is restored afterwards.
    * @param {Object} [initialState] - Optional initial condition
    */
   runTimeSeries(series, lakeParams = {}, initialState = null) {
     if (!this.isReady) throw new Error("FLake WASM engine is not ready");
 
     const tStart = performance.now();
+    const backupCoriolis = this.memView.getFloat64(this.ptrs.par_Coriolis, true);
     if (lakeParams) {
       this.setLakeParameters(lakeParams);
-      if (lakeParams.lat != null) {
-        const coriolis = 2.0 * 7.292115e-5 * Math.sin((lakeParams.lat * Math.PI) / 180.0);
-        this.memView.setFloat64(this.ptrs.par_Coriolis, coriolis, true);
-      }
+      this.setLatitude(lakeParams.lat);
     }
 
     if (initialState) {
@@ -668,9 +731,11 @@ class FLakeEngine {
         Tair: f.T_air,
         solar: f.solar,
         wind: f.wind,
-        Q_lw: f.Q_lw
+        Q_lw: f.Q_lw != null ? f.Q_lw : this.lastForcing.Q_lw
       });
     }
+
+    this.memView.setFloat64(this.ptrs.par_Coriolis, backupCoriolis, true);
 
     const elapsedMs = performance.now() - tStart;
     return {
@@ -758,8 +823,7 @@ class FLakeEngine {
     const p = this.ptrs;
 
     const backupCoriolis = mv.getFloat64(p.par_Coriolis, true);
-    const coriolis = 2.0 * 7.292115e-5 * Math.sin((lat * Math.PI) / 180.0);
-    mv.setFloat64(p.par_Coriolis, coriolis, true);
+    this.setLatitude(lat);
     mv.setFloat64(p.del_time, delTime, true);
 
     // Initial state: annual mean air temperature (per Dmitrii Mironov / IGB perpetual year formulation)
@@ -828,7 +892,7 @@ class FLakeEngine {
           Tair: f.T_air,
           solar: f.solar,
           wind: f.wind,
-          Q_lw: f.Q_lw != null ? f.Q_lw : (res.Q_lw || 0)
+          Q_lw: f.Q_lw != null ? f.Q_lw : this.lastForcing.Q_lw
         });
       }
 
@@ -860,7 +924,7 @@ class FLakeEngine {
     }
 
     // Restore Coriolis parameter
-    mv.setFloat64(p.par_Coriolis, backupCoriolis, true);
+    this.memView.setFloat64(p.par_Coriolis, backupCoriolis, true);
 
     // Limnological Analysis of the Converged Equilibrium Year
     let minTsfc = 100, maxTsfc = -100, sumTsfc = 0;

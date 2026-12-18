@@ -61,9 +61,9 @@ def ensure_favicon():
     site_model_dir = os.path.join(OUTPUT_DIR, "model")
     site_model_favicon = os.path.join(site_model_dir, "favicon.ico")
 
-    root_favicon = os.path.join(SCRIPT_DIR, "favicon.ico")
-    if os.path.exists(root_favicon):
-        shutil.copy2(root_favicon, site_favicon)
+    model_favicon = os.path.join(MODEL_DIR, "favicon.ico")
+    if os.path.exists(model_favicon):
+        shutil.copy2(model_favicon, site_favicon)
     else:
         # 16x16 32-bit BMP ICO generator
         bmp_size = 40 + 16 * 16 * 4 + 16 * 4
@@ -189,21 +189,12 @@ def main():
         shutil.copytree(ASSETS_DIR, dest_assets, dirs_exist_ok=True)
         print("  -> Copied assets/ => _site/assets/")
 
-    # 7. Copy model/ application directory to _site/model/
+    # 7. Copy model/ application directory to _site/model/ (model/ is the single source of the
+    #    web simulator: JS, CSS, flake.wasm, wasm-base64.js and data/)
     if os.path.exists(MODEL_DIR):
         dest_model = os.path.join(OUTPUT_DIR, "model")
         shutil.copytree(MODEL_DIR, dest_model, dirs_exist_ok=True)
-        for asset in ["flake.wasm", "wasm-base64.js"]:
-            src_asset = os.path.join(SCRIPT_DIR, asset)
-            if os.path.exists(src_asset):
-                shutil.copy2(src_asset, os.path.join(dest_model, asset))
         print("  -> Copied model/ => _site/model/")
-
-    root_data_dir = os.path.join(SCRIPT_DIR, "data")
-    if os.path.exists(root_data_dir):
-        dest_root_data = os.path.join(OUTPUT_DIR, "data")
-        shutil.copytree(root_data_dir, dest_root_data, dirs_exist_ok=True)
-        print("  -> Copied data/ => _site/data/")
 
     # 7b. Copy JupyterLite bundle to _site/jupyter/ (or emit offline placeholder pages)
     dest_jupyter = os.path.join(OUTPUT_DIR, "jupyter")

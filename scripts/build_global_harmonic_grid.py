@@ -17,13 +17,10 @@ import numpy as np
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 CGI_DIR = os.path.join(ROOT_DIR, "igb-flake-setup/000flake/flake/cgi-bin")
-if not os.path.exists(CGI_DIR):
-    alt_cgi = "/home/taranarmo/dev/flake-lake-model-wasm/igb-flake-setup/000flake/flake/cgi-bin"
-    if os.path.exists(alt_cgi):
-        CGI_DIR = alt_cgi
+# The IGB setup is not part of the repository; point IGB_CGI_DIR at its cgi-bin/ if it lives elsewhere.
+CGI_DIR = os.environ.get("IGB_CGI_DIR", CGI_DIR)
 OUTPUT_PATHS = [
     os.path.join(ROOT_DIR, "model/data/climatology_harmonics.json"),
-    os.path.join(ROOT_DIR, "data/climatology_harmonics.json")
 ]
 
 def is_land(lat, lon):

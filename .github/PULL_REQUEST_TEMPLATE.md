@@ -16,8 +16,8 @@
 
 ## Affected Areas
 
-- [ ] Web simulator UI (`model/index.html`, `app.js`, `style.css`)
-- [ ] WebAssembly engine or compilation (`flake-engine.js`, `build.sh`, `test_flake_wasm.js`)
+- [ ] Web simulator UI (`model/index.html`, `model/app.js`, `model/style.css`)
+- [ ] WebAssembly engine or compilation (`model/flake-engine.js`, `build.sh`, `flake.nix`)
 - [ ] Static site generator or templates (`build_site.py`, `templates/`)
 - [ ] Site Markdown content or data (`content/`, `site_data/`, `assets/`)
 - [ ] Nix flake / GitHub Actions workflow (`flake.nix`, `.github/`)
@@ -26,7 +26,7 @@
 
 <!-- List the checks you ran after your final edit and any browser/device environments tested. -->
 
-- [ ] `node test_flake_wasm.js` (or `make test`) passes
+- [ ] `make test` passes (or `nix build`, which runs the same tests)
 - [ ] `uv run build_site.py` (or `make site`) builds cleanly without errors
 - [ ] `nix build` succeeds (if WASM, Nix, or build scripts were modified)
 - [ ] Verified in browser (desktop/mobile layout, no unexpected DevTools console errors)
