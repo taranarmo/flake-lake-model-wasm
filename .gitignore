@@ -2,9 +2,6 @@
 *.mod
 *.o
 *.ll
-src/*.mod
-src/*.o
-src/*.ll
 
 # Python & uv virtual environment
 .venv/

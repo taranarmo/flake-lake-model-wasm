@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # FLAKE_SRC_DIR lets the meta-project build from its own checkout of flake-lake-model/src.
-SRC_DIR="${FLAKE_SRC_DIR:-${SCRIPT_DIR}/src}"
+SRC_DIR="${FLAKE_SRC_DIR:-${SCRIPT_DIR}/flake-lake-model/src}"
 
 echo "=== Building FLake WebAssembly binary ==="
 

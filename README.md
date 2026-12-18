@@ -138,7 +138,7 @@ make all
 
 ## Building Manually or via Conda
 
-The Fortran 90 sources are located in `src/`.
+The Fortran 90 sources come from the `flake-lake-model` git submodule (`flake-lake-model/src/`); `build.sh` initialises it if needed. `nix build` uses the `flake-lake-model` flake input instead, and `scripts/check_model_pin.sh` checks that both point at the same commit.
 
 ### Prerequisites:
 - **LFortran 0.69.0** (via Nixpkgs or conda-forge)

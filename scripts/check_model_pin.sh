@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # The Fortran sources reach this repo twice: as the `flake-lake-model` flake input (used by
-# `nix build`) and as the `flake-lake-model` git submodule (used by build.sh and the `src`
-# symlink). Fail when the two point at different commits, so local and CI builds agree.
+# `nix build`) and as the `flake-lake-model` git submodule (used by build.sh). Fail when the two point at different commits, so local and CI builds agree.
 #
 # Fix a mismatch with either:
 #   nix flake update flake-lake-model            # move the flake input to the latest commit, or
