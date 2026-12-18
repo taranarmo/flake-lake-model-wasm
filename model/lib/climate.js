@@ -230,6 +230,7 @@
       startDate = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() - 7));
     } else if (period === '2024') {
       startDate = new Date(Date.UTC(2024, 0, 1));
+      totalDays = 366;
     } else if (period === '2023') {
       startDate = new Date(Date.UTC(2023, 0, 1));
     } else if (period === 'years') {

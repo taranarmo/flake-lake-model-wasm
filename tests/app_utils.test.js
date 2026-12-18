@@ -225,7 +225,8 @@ describe('app.js planetary harmonic climatology helpers', () => {
     assert.ok(recent.steps.every(s => Number.isFinite(s.T_air) && s.solar >= 0 && s.wind >= 0.2));
 
     const y2024 = appApi.generateSynopticClimateSeries(-33.9, 18.4, '2024');
-    assert.equal(y2024.steps.length, 365 * 24);
+    assert.equal(y2024.steps.length, 366 * 24); // leap year
+    assert.equal(y2024.steps[y2024.steps.length - 1].dateStr, '2024-12-31');
   });
 });
 
