@@ -431,6 +431,110 @@
     /**
      * Render Canvas 3: Time Series History Chart
      */
+    // Everything derived from the history series alone (axis ranges, parsed dates) is cached
+    // until the series changes, so hover and scrubbing redraws do not re-parse every point.
+    let derivedCache = { history: null, length: -1, first: null, last: null, value: null };
+
+    function getHistoryDerived(history) {
+      const n = history.length;
+      const c = derivedCache;
+      if (c.history === history && c.length === n && c.first === history[0] && c.last === history[n - 1]) {
+        return c.value;
+      }
+      let minT = 0;
+      let maxT = 25;
+      let maxHistoryIce = 0;
+      for (const h of history) {
+        minT = Math.min(minT, h.Tsfc, h.TwML, h.Tbot, h.Tair);
+        maxT = Math.max(maxT, h.Tsfc, h.TwML, h.Tbot, h.Tair);
+        if (h.hice && h.hice > maxHistoryIce) maxHistoryIce = h.hice;
+      }
+      // Parse dates/times for history data points
+      let virtualYear = 2025;
+      let prevDoy = -1;
+      let hasAnyRealDate = false;
+      const parsedDates = new Array(history.length);
+
+      for (let i = 0; i < history.length; i++) {
+        const h = history[i];
+        let p = null;
+
+        if (h.dateStr && typeof h.dateStr === 'string') {
+          const mIso = h.dateStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+          if (mIso) {
+            const y = parseInt(mIso[1], 10);
+            const m = parseInt(mIso[2], 10) - 1;
+            const d = parseInt(mIso[3], 10);
+            const hr = h.hourOfDay != null ? h.hourOfDay : 0;
+            p = { date: new Date(Date.UTC(y, m, d, hr)), hasRealDate: true, hasYear: true };
+          } else {
+            const mDoy = h.dateStr.match(/^(\d{4})-(\d{3})$/);
+            if (mDoy) {
+              const y = parseInt(mDoy[1], 10);
+              const doy = parseInt(mDoy[2], 10);
+              const hr = h.hourOfDay != null ? h.hourOfDay : 12;
+              p = { date: new Date(Date.UTC(y, 0, doy, hr)), hasRealDate: true, hasYear: true };
+            }
+          }
+        }
+
+        if (!p && h.timeStr && typeof h.timeStr === 'string') {
+          const mIso = h.timeStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}))?/);
+          if (mIso) {
+            const y = parseInt(mIso[1], 10);
+            const m = parseInt(mIso[2], 10) - 1;
+            const d = parseInt(mIso[3], 10);
+            const hr = mIso[4] != null ? parseInt(mIso[4], 10) : (h.hourOfDay != null ? h.hourOfDay : 0);
+            p = { date: new Date(Date.UTC(y, m, d, hr)), hasRealDate: true, hasYear: true };
+          }
+        }
+
+        if (!p && h.dayOfYear != null && !isNaN(h.dayOfYear)) {
+          const doy = Math.floor(h.dayOfYear);
+          const hr = h.hourOfDay != null ? Math.floor(h.hourOfDay) : 0;
+          if (prevDoy !== -1 && doy < prevDoy) {
+            virtualYear++;
+          }
+          prevDoy = doy;
+          p = { date: new Date(Date.UTC(virtualYear, 0, doy, hr)), hasRealDate: false, hasYear: false };
+        }
+
+        if (p && p.hasRealDate) {
+          hasAnyRealDate = true;
+        }
+        parsedDates[i] = p;
+      }
+      const value = { minT, maxT, maxHistoryIce, parsedDates, hasAnyRealDate };
+      derivedCache = { history, length: n, first: history[0], last: history[n - 1], value };
+      return value;
+    }
+
+    /**
+     * Calls emit(index, value) for the points to draw. Series longer than two points per pixel
+     * are reduced to each pixel column's minimum and maximum (in time order), which draws the
+     * same envelope with a fraction of the line segments.
+     */
+    function forEachPlotPoint(history, getValue, pixels, emit) {
+      const n = history.length;
+      if (n <= 2 * pixels) {
+        for (let i = 0; i < n; i++) emit(i, getValue(history[i]));
+        return;
+      }
+      const perBucket = n / pixels;
+      for (let b = 0; b < pixels; b++) {
+        const i0 = Math.floor(b * perBucket);
+        const i1 = Math.min(n, Math.floor((b + 1) * perBucket));
+        let iMin = i0, iMax = i0, vMin = Infinity, vMax = -Infinity;
+        for (let i = i0; i < i1; i++) {
+          const v = getValue(history[i]);
+          if (v < vMin) { vMin = v; iMin = i; }
+          if (v > vMax) { vMax = v; iMax = i; }
+        }
+        if (iMin <= iMax) { emit(iMin, vMin); if (iMax !== iMin) emit(iMax, vMax); }
+        else { emit(iMax, vMax); emit(iMin, vMin); }
+      }
+    }
+
     function renderHistoryChart() {
       const { width, height } = setupDpiCanvas(UI.historyCanvas, ctxHistory);
       const history = state.history;
@@ -453,14 +557,9 @@
         return;
       }
 
-      let minT = 0;
-      let maxT = 25;
-      let maxHistoryIce = 0;
-      history.forEach(h => {
-        minT = Math.min(minT, h.Tsfc, h.TwML, h.Tbot, h.Tair);
-        maxT = Math.max(maxT, h.Tsfc, h.TwML, h.Tbot, h.Tair);
-        if (h.hice && h.hice > maxHistoryIce) maxHistoryIce = h.hice;
-      });
+      const derived = getHistoryDerived(history);
+      let { minT, maxT } = derived;
+      const { maxHistoryIce, parsedDates, hasAnyRealDate } = derived;
       minT = Math.floor(minT - 2);
       maxT = Math.ceil(maxT + 2);
 
@@ -554,61 +653,6 @@
       ctxHistory.textAlign = 'center';
       ctxHistory.font = '10px ' + getComputedStyle(document.body).getPropertyValue('--font-mono');
 
-      // Parse dates/times for history data points
-      let virtualYear = 2025;
-      let prevDoy = -1;
-      let hasAnyRealDate = false;
-      const parsedDates = new Array(history.length);
-
-      for (let i = 0; i < history.length; i++) {
-        const h = history[i];
-        let p = null;
-
-        if (h.dateStr && typeof h.dateStr === 'string') {
-          const mIso = h.dateStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-          if (mIso) {
-            const y = parseInt(mIso[1], 10);
-            const m = parseInt(mIso[2], 10) - 1;
-            const d = parseInt(mIso[3], 10);
-            const hr = h.hourOfDay != null ? h.hourOfDay : 0;
-            p = { date: new Date(Date.UTC(y, m, d, hr)), hasRealDate: true, hasYear: true };
-          } else {
-            const mDoy = h.dateStr.match(/^(\d{4})-(\d{3})$/);
-            if (mDoy) {
-              const y = parseInt(mDoy[1], 10);
-              const doy = parseInt(mDoy[2], 10);
-              const hr = h.hourOfDay != null ? h.hourOfDay : 12;
-              p = { date: new Date(Date.UTC(y, 0, doy, hr)), hasRealDate: true, hasYear: true };
-            }
-          }
-        }
-
-        if (!p && h.timeStr && typeof h.timeStr === 'string') {
-          const mIso = h.timeStr.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}))?/);
-          if (mIso) {
-            const y = parseInt(mIso[1], 10);
-            const m = parseInt(mIso[2], 10) - 1;
-            const d = parseInt(mIso[3], 10);
-            const hr = mIso[4] != null ? parseInt(mIso[4], 10) : (h.hourOfDay != null ? h.hourOfDay : 0);
-            p = { date: new Date(Date.UTC(y, m, d, hr)), hasRealDate: true, hasYear: true };
-          }
-        }
-
-        if (!p && h.dayOfYear != null && !isNaN(h.dayOfYear)) {
-          const doy = Math.floor(h.dayOfYear);
-          const hr = h.hourOfDay != null ? Math.floor(h.hourOfDay) : 0;
-          if (prevDoy !== -1 && doy < prevDoy) {
-            virtualYear++;
-          }
-          prevDoy = doy;
-          p = { date: new Date(Date.UTC(virtualYear, 0, doy, hr)), hasRealDate: false, hasYear: false };
-        }
-
-        if (p && p.hasRealDate) {
-          hasAnyRealDate = true;
-        }
-        parsedDates[i] = p;
-      }
 
       const firstP = parsedDates[0];
       const lastP = parsedDates[parsedDates.length - 1];
@@ -773,19 +817,16 @@
       ctxHistory.save();
       let hasIce = false;
       ctxHistory.beginPath();
-      for (let i = 0; i < history.length; i++) {
-        const x = xPos(i);
-        const iceH = history[i].hice || 0;
+      ctxHistory.moveTo(xPos(0), padTop);
+      forEachPlotPoint(history, h => h.hice || 0, chartW, (i, iceH) => {
         let icePx = 0;
         if (iceH > 0.001) {
           hasIce = true;
           // Physical ice thickness scaled against independent secondary right axis (iceScale.maxM).
           icePx = yIce(iceH);
         }
-        const y = padTop + icePx;
-        if (i === 0) ctxHistory.moveTo(x, padTop);
-        ctxHistory.lineTo(x, y);
-      }
+        ctxHistory.lineTo(xPos(i), padTop + icePx);
+      });
       if (hasIce) {
         ctxHistory.lineTo(padLeft + chartW, padTop);
         ctxHistory.closePath();
@@ -795,12 +836,10 @@
         // Draw crisp stroke at ice-water boundary
         ctxHistory.beginPath();
         let started = false;
-        for (let i = 0; i < history.length; i++) {
-          const iceH = history[i].hice || 0;
+        forEachPlotPoint(history, h => h.hice || 0, chartW, (i, iceH) => {
           if (iceH > 0.001) {
             const x = xPos(i);
-            const icePx = yIce(iceH);
-            const y = padTop + icePx;
+            const y = padTop + yIce(iceH);
             if (!started) {
               ctxHistory.moveTo(x, y);
               started = true;
@@ -810,7 +849,7 @@
           } else {
             started = false;
           }
-        }
+        });
         ctxHistory.strokeStyle = 'rgba(103, 232, 249, 0.85)';
         ctxHistory.lineWidth = 1.5;
         ctxHistory.stroke();
@@ -823,11 +862,11 @@
         ctxHistory.lineWidth = lineWidth;
         ctxHistory.setLineDash(dash);
         ctxHistory.beginPath();
-        history.forEach((h, idx) => {
-          const val = getValue(h);
+        let first = true;
+        forEachPlotPoint(history, getValue, chartW, (idx, val) => {
           const x = xPos(idx);
           const y = yTemp(val);
-          if (idx === 0) ctxHistory.moveTo(x, y);
+          if (first) { ctxHistory.moveTo(x, y); first = false; }
           else ctxHistory.lineTo(x, y);
         });
         ctxHistory.stroke();
@@ -840,10 +879,11 @@
       ctxHistory.strokeStyle = '#c084fc';
       ctxHistory.lineWidth = 1.8;
       ctxHistory.beginPath();
-      history.forEach((h, idx) => {
+      let firstHml = true;
+      forEachPlotPoint(history, h => h.hML, chartW, (idx, hML) => {
         const x = xPos(idx);
-        const y = yDepth(h.hML);
-        if (idx === 0) ctxHistory.moveTo(x, y);
+        const y = yDepth(hML);
+        if (firstHml) { ctxHistory.moveTo(x, y); firstHml = false; }
         else ctxHistory.lineTo(x, y);
       });
       ctxHistory.stroke();
