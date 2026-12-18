@@ -12,7 +12,8 @@ let appApi = null;
 // Scripts model/index.html loads before app.js, in order.
 const APP_SCRIPTS = [
   'lib/format.js', 'lib/time.js', 'lib/catalog.js', 'lib/chart-scales.js',
-  'lib/forcing-io.js', 'lib/climate.js', 'lib/providers.js', 'ui/geo-picker.js'
+  'lib/forcing-io.js', 'lib/climate.js', 'lib/providers.js', 'ui/geo-picker.js',
+  'ui/charts.js'
 ];
 
 before(() => {
