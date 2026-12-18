@@ -102,3 +102,19 @@ describe('Bundled scientific and site JSON datasets', () => {
     assert.ok(papers && typeof papers === 'object' && Object.keys(papers).length > 0);
   });
 });
+
+describe('lake catalogs (model/lib/catalog.js)', () => {
+  it('give every perpetual and curated lake the fields the lake cards display', () => {
+    const { PERPETUAL_BENCHMARKS, CURATED_BENCHMARKS } = require(path.join(ROOT, 'model', 'lib', 'catalog.js'));
+    for (const [key, lake] of Object.entries(PERPETUAL_BENCHMARKS)) {
+      for (const field of ['lat', 'lon', 'depth', 'fetch', 'clarity', 'meanTair']) {
+        assert.equal(typeof lake[field], 'number', `PERPETUAL_BENCHMARKS.${key}.${field}`);
+      }
+    }
+    for (const [key, lake] of Object.entries(CURATED_BENCHMARKS)) {
+      for (const field of ['lat', 'depth', 'fetch', 'clarity']) {
+        assert.equal(typeof lake[field], 'number', `CURATED_BENCHMARKS.${key}.${field}`);
+      }
+    }
+  });
+});

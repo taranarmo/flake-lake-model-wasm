@@ -185,6 +185,7 @@
       fetch: 2000.0,
       clarity: 1.0,
       lat: 52.0,
+      lon: 13.0,
       file: 'mueggelsee.json',
       meanTair: 11.6,
       description: 'Temperate polymictic/dimictic lake in Brandenburg, Germany. Historical FLake calibration and validation benchmark.'
@@ -198,6 +199,7 @@
       fetch: 2000.0,
       clarity: 1.0,
       lat: 49.0,
+      lon: 145.0,
       file: 'sakhalin_reference.json',
       meanTair: 3.2,
       description: 'Historical ground truth benchmark lake from IGB Berlin CGI FLAKEweb.exe validation suite.'
@@ -211,6 +213,7 @@
       fetch: 80000.0,
       clarity: 0.5,
       lat: 60.0,
+      lon: 30.0,
       file: 'ladoga.json',
       meanTair: 5.4,
       description: 'Largest freshwater lake in Europe with extensive seasonal ice cover and deep hypolimnion.'
@@ -224,6 +227,7 @@
       fetch: 100000.0,
       clarity: 0.25,
       lat: 48.0,
+      lon: -87.0,
       file: 'superior.json',
       meanTair: 5.8,
       description: 'Deepest and coldest of the North American Great Lakes with vast thermal inertia.'
@@ -237,6 +241,7 @@
       fetch: 15000.0,
       clarity: 0.4,
       lat: 46.0,
+      lon: 6.0,
       file: 'geneva.json',
       meanTair: 11.4,
       description: 'Deep sub-alpine lake that remains ice-free year-round and circulates in winter.'
@@ -250,6 +255,7 @@
       fetch: 50000.0,
       clarity: 0.2,
       lat: 53.0,
+      lon: 107.0,
       file: 'baikal.json',
       meanTair: 0.8,
       description: 'Deepest ancient lake in the world; freezes December to May with crystal-clear ice cover.'
@@ -263,6 +269,7 @@
       fetch: 60000.0,
       clarity: 1.2,
       lat: -1.0,
+      lon: 33.0,
       file: 'victoria.json',
       meanTair: 23.4,
       description: 'Tropical African Great Lake; warm year-round with seasonal wind-driven mixing.'
@@ -276,6 +283,7 @@
       fetch: 18000.0,
       clarity: 0.15,
       lat: 39.0,
+      lon: -120.0,
       file: 'tahoe.json',
       meanTair: 9.8,
       description: 'Deep, ultra-oligotrophic alpine lake; never completely freezes.'
@@ -289,6 +297,7 @@
       fetch: 30000.0,
       clarity: 0.3,
       lat: -16.0,
+      lon: -69.0,
       file: 'titicaca.json',
       meanTair: 9.2,
       description: 'High-altitude tropical lake at 3,812 m elevation with intense year-round solar forcing.'
@@ -302,6 +311,7 @@
       fetch: 5000.0,
       clarity: 2.5,
       lat: 12.0,
+      lon: 22.0,
       file: 'chad.json',
       meanTair: 27.8,
       description: 'Shallow, endorheic lake in the Sahel with frequent diurnal mixing and wind stirring.'
@@ -315,6 +325,7 @@
       fetch: 3000.0,
       clarity: 1.0,
       lat: 68.0,
+      lon: 52.0,
       file: 'arctic_tundra.json',
       meanTair: -2.8,
       description: 'High-latitude tundra lake with 8+ months of thick winter ice cover.'
@@ -328,6 +339,7 @@
       fetch: 4000.0,
       clarity: 1.2,
       lat: 34.0,
+      lon: -6.0,
       file: 'mediterranean.json',
       meanTair: 18.2,
       description: 'Warm Mediterranean climate lake with hot dry summers and mild winters.'
