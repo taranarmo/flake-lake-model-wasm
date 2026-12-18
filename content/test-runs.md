@@ -70,7 +70,7 @@ Lake Stechlin (Stechlinsee) is an oligotrophic, deep dimictic lake in northern B
 
 - [Download Stechlinsee Test Bundle (.zip, 119 KB)](assets/test_run/Stechlin94-98test.zip)
 - [Namelist (.nml)](assets/test_run/Stechlin94-98.nml)
-- [Forcing Data (.dat, 60 KB)](assets/test_run/Potsdam80-96.dat)
+- [Forcing Data (.dat, 60 KB)](assets/test_run/Stechlin94-98.dat)
 
 ### Stechlinsee Figures
 
