@@ -70,6 +70,15 @@ This updates all `.html` pages and `.shtml` compatibility redirects in `<0.2 sec
 
 ---
 
+## Large data files
+
+Files too large for the git tree are attached to the
+[`data-v1` release](https://github.com/taranarmo/flake-lake-model-wasm/releases/tag/data-v1)
+and linked from the site pages directly (currently `gldbv2.tar.gz`, the Global Lake Database v2,
+9.7 MB). To add one: upload it to a release (`gh release upload data-v1 <file>`), link the
+release URL from `content/*.md` with its SHA-256, and keep it out of `assets/`. Older commits still
+contain `assets/data/gldbv2.tar.gz`; the history was not rewritten.
+
 ## WebAssembly Model (`model/`)
 
 The interactive model lives in `model/` and runs 100% in the client's browser. `model/` is the
