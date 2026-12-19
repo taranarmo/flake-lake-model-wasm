@@ -149,7 +149,7 @@ make all
 
 ## Building Manually or via Conda
 
-The Fortran 90 sources come from the `flake-lake-model` git submodule (`flake-lake-model/src/`); `build.sh` initialises it if needed. `nix build` uses the `flake-lake-model` flake input instead, and `scripts/check_model_pin.sh` checks that both point at the same commit.
+The Fortran 90 sources come from [`taranarmo/flake-lake-model`](https://github.com/taranarmo/flake-lake-model), pinned in one place: the `flake-lake-model` input in `flake.lock`. `nix build` uses that input; `build.sh` downloads the same commit from GitHub (or uses `FLAKE_SRC_DIR=/path/to/src`, which the meta-project passes for its own checkout). The weekly *Nix input update* workflow moves the pin and pushes only if all tests pass.
 
 ### Prerequisites:
 - **LFortran 0.69.0** (via Nixpkgs or conda-forge)
@@ -179,6 +179,6 @@ differs by ~0.14 °C median because the IGB binaries used a modified thermocline
 The automated GitHub Actions workflow in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml):
 1. Sets up Nix with Flakes enabled via `cachix/install-nix-action`.
 2. Runs `nix build` to hermetically compile `flake.wasm`, execute the test suite, and render the static website. This also runs on every pull request; only pushes to `master`/`main` deploy.
-   It also checks that the `flake-lake-model` flake input and git submodule pin the same commit (`scripts/check_model_pin.sh`) and warns when the committed `model/flake.wasm` is stale.
+   It also warns when the committed `model/flake.wasm` is stale.
 3. Verifies artifact sizes.
 4. Deploys the static site directly to **GitHub Pages**.

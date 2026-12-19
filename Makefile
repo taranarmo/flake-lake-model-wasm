@@ -18,7 +18,6 @@ site:
 	uv run build_site.py
 
 test:
-	bash ./scripts/check_model_pin.sh
 	node --test tests/*.test.js
 	uv run python -m unittest discover -s tests -p "test_*.py" -v
 

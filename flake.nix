@@ -84,8 +84,7 @@ EOF
                     || base == "_site"
                     || base == "_jupyterlite"
                     || base == "dist"
-                    || base == "build"
-                    || base == "flake-lake-model");
+                    || base == "build");
             };
 
             nativeBuildInputs = [

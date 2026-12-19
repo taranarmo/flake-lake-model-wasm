@@ -20,17 +20,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          submodules: recursive
 
       - name: Install Nix
         uses: cachix/install-nix-action@v32
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-
-      - name: Check that the flake input and the git submodule pin the same flake-lake-model commit
-        run: bash ./scripts/check_model_pin.sh
 
       - name: Build WebAssembly & Website via Nix (runs the test suites)
         run: nix build -L

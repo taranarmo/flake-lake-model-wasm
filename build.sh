@@ -2,8 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# FLAKE_SRC_DIR lets the meta-project build from its own checkout of flake-lake-model/src.
-SRC_DIR="${FLAKE_SRC_DIR:-${SCRIPT_DIR}/flake-lake-model/src}"
+OUT_DIR="${SCRIPT_DIR}/model"
 
 echo "=== Building FLake WebAssembly binary ==="
 
@@ -12,16 +11,33 @@ command -v lfortran >/dev/null 2>&1 || { echo "Error: lfortran is not installed 
 command -v llc >/dev/null 2>&1 || { echo "Error: llc (LLVM compiler) is not installed or not in PATH"; exit 1; }
 command -v wasm-ld >/dev/null 2>&1 || { echo "Error: wasm-ld (LLVM WebAssembly linker) is not installed or not in PATH"; exit 1; }
 
-if [ ! -f "${SRC_DIR}/flake.f90" ]; then
-  echo "Initializing git submodule for flake-lake-model..."
-  git submodule update --init --recursive
-fi
-
-OUT_DIR="${SCRIPT_DIR}/model"
-
-# Compile in a scratch directory so no .mod/.o/.ll files land in the submodule's working tree.
+# Compile in a scratch directory so no .mod/.o/.ll files land in any source tree.
 BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf "${BUILD_DIR}"' EXIT
+
+# Fortran sources: FLAKE_SRC_DIR if given (the meta-project passes its flake-lake-model/src),
+# otherwise the exact commit flake.lock pins, downloaded from GitHub. flake.lock is the only pin
+# of the model in this repository, so this builds the same sources as `nix build`.
+if [ -n "${FLAKE_SRC_DIR:-}" ]; then
+  SRC_DIR="${FLAKE_SRC_DIR}"
+else
+  read -r OWNER REPO REV < <(python3 - "${SCRIPT_DIR}/flake.lock" <<'PY'
+import json, sys
+locked = json.load(open(sys.argv[1]))["nodes"]["flake-lake-model"]["locked"]
+print(locked["owner"], locked["repo"], locked["rev"])
+PY
+  )
+  echo "Fetching ${OWNER}/${REPO}@${REV:0:7} (pinned in flake.lock)..."
+  mkdir -p "${BUILD_DIR}/model-src"
+  curl -fsSL "https://github.com/${OWNER}/${REPO}/archive/${REV}.tar.gz" \
+    | tar -xz -C "${BUILD_DIR}/model-src" --strip-components=1
+  SRC_DIR="${BUILD_DIR}/model-src/src"
+fi
+if [ ! -f "${SRC_DIR}/flake.f90" ]; then
+  echo "Error: no FLake sources in ${SRC_DIR}" >&2
+  exit 1
+fi
+
 cp "${SRC_DIR}"/*.f90 "${SRC_DIR}"/*.incf "${BUILD_DIR}/"
 cd "${BUILD_DIR}"
 
