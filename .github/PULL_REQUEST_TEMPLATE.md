@@ -4,7 +4,9 @@
 
 ## Related Issues
 
-<!-- Link related issues using GitHub keywords, e.g. Fixes #123, Refs #45 -->
+<!-- Link related central issues in flake-lake-project using GitHub cross-repo keywords:
+     - Fixes taranarmo/flake-lake-project#123  (auto-closes on merge to master)
+     - Refs taranarmo/flake-lake-project#45    (use Refs when follow-up PRs are needed in another repo) -->
 
 ## Type of Change
 
@@ -16,10 +18,12 @@
 
 ## Affected Areas
 
-- [ ] Web simulator UI (`model/index.html`, `model/app.js`, `model/style.css`)
+- [ ] Web simulator UI & visualization (`model/index.html`, `model/app.js`, `model/style.css`, `model/ui/`)
+- [ ] Simulator libraries, forcing providers & permalinks (`model/lib/`, `model/data/`)
 - [ ] WebAssembly engine or compilation (`model/flake-engine.js`, `build.sh`, `flake.nix`)
-- [ ] Static site generator or templates (`build_site.py`, `templates/`)
-- [ ] Site Markdown content or data (`content/`, `site_data/`, `assets/`)
+- [ ] JupyterLite Lab & notebooks (`jupyter/`, `scripts/build_jupyterlite.sh`)
+- [ ] Static site generator, templates & dev server (`build_site.py`, `templates/`, `scripts/serve.py`)
+- [ ] Site Markdown content, news, or large data releases (`content/`, `site_data/`, `assets/`, `data-v1`)
 - [ ] Nix flake / GitHub Actions workflow (`flake.nix`, `.github/`)
 
 ## Verification & Testing
@@ -28,6 +32,7 @@
 
 - [ ] `make test` passes (or `nix build`, which runs the same tests)
 - [ ] `uv run build_site.py` (or `make site`) builds cleanly without errors
+- [ ] `make jupyterlite` passes — if `jupyter/` or `scripts/build_jupyterlite.sh` was modified
 - [ ] `nix build` succeeds (if WASM, Nix, or build scripts were modified)
 - [ ] Verified in browser (desktop/mobile layout, no unexpected DevTools console errors)
 
@@ -37,6 +42,6 @@
 
 ## Checklist
 
-- [ ] Generated output directories (`_site/`, `result/`) are not committed
+- [ ] Generated output directories (`_site/`, `_jupyterlite/`, `result`, `result-*`) are not committed
 - [ ] Changes follow the project's existing conventions and clean academic typography (no emojis in site/docs)
 - [ ] Documentation or inline comments are updated where behavior changed

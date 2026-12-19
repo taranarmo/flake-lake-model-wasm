@@ -12,6 +12,5 @@ has_sidebar: true
 ## Discussion Channels
 
 - **Mailing List:** `lakemodel@googlegroups.com`
-- **Web App & Site Issues:** [flake-lake-model-wasm Issues](https://github.com/taranarmo/flake-lake-model-wasm/issues/new/choose)
-- **Core Fortran Model & CLI Issues:** [flake-lake-model Issues](https://github.com/taranarmo/flake-lake-model/issues/new/choose)
+- **Issue Tracker (All Repositories):** [flake-lake-project Issues](https://github.com/taranarmo/flake-lake-project/issues/new/choose) — Report bugs, request features, or ask questions across the Fortran core, C/Python bindings, WebAssembly simulator, JupyterLite notebooks, website, and validation suite.
 - **Web Simulation:** Try the model online in the [WebAssembly Model](model/) section.

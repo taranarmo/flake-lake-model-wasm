@@ -73,7 +73,7 @@ This updates all `.html` pages and `.shtml` compatibility redirects in `<0.2 sec
 ## Related repositories
 
 - [`flake-lake-model`](https://github.com/taranarmo/flake-lake-model): the Fortran model, CLI, C API and Python bindings.
-- [`flake-lake-project`](https://github.com/taranarmo/flake-lake-project): meta-project tying both together, with the IGB benchmark analysis, validation against lake observations ([`docs/VALIDATION.md`](https://github.com/taranarmo/flake-lake-project/blob/master/docs/VALIDATION.md)) and the native-vs-WASM parity test.
+- [`flake-lake-project`](https://github.com/taranarmo/flake-lake-project): meta-project tying both together, with the IGB benchmark analysis, validation against lake observations ([`docs/VALIDATION.md`](https://github.com/taranarmo/flake-lake-project/blob/master/docs/VALIDATION.md)), the native-vs-WASM parity test, and the [central GitHub issue tracker](https://github.com/taranarmo/flake-lake-project/issues/new/choose) for all three repositories.
 
 ## Large data files
 
