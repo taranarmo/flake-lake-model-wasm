@@ -325,7 +325,7 @@ describe('FLakeEngine profiles, regimes, and isolated runners', () => {
 
   it('matches the IGB online FLake reference run 01460140 (committed fixture)', async () => {
     // tests/fixtures/igb_01460140: forcing as served by the IGB CGI, and the IGB output trimmed to
-    // step / Ts / h_ice / T_ice. See docs/IGB_BENCHMARK.md in the meta-project for caveats.
+    // step / Ts / h_ice / T_ice. See https://github.com/taranarmo/flake-lake-project/blob/master/docs/IGB_BENCHMARK.md for caveats.
     const meteoLines = fs.readFileSync(path.join(FIXTURE_DIR, 'meteo.dat'), 'utf8').trim().split('\n');
     const reference = new Map();
     for (const line of fs.readFileSync(path.join(FIXTURE_DIR, 'reference.txt'), 'utf8').split('\n')) {

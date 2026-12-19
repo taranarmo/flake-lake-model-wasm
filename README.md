@@ -70,6 +70,11 @@ This updates all `.html` pages and `.shtml` compatibility redirects in `<0.2 sec
 
 ---
 
+## Related repositories
+
+- [`flake-lake-model`](https://github.com/taranarmo/flake-lake-model): the Fortran model, CLI, C API and Python bindings.
+- [`flake-lake-project`](https://github.com/taranarmo/flake-lake-project): meta-project tying both together, with the IGB benchmark analysis, validation against lake observations ([`docs/VALIDATION.md`](https://github.com/taranarmo/flake-lake-project/blob/master/docs/VALIDATION.md)) and the native-vs-WASM parity test.
+
 ## Large data files
 
 Files too large for the git tree are attached to the
@@ -149,7 +154,7 @@ make all
 
 ## Building Manually or via Conda
 
-The Fortran 90 sources come from [`taranarmo/flake-lake-model`](https://github.com/taranarmo/flake-lake-model), pinned in one place: the `flake-lake-model` input in `flake.lock`. `nix build` uses that input; `build.sh` downloads the same commit from GitHub (or uses `FLAKE_SRC_DIR=/path/to/src`, which the meta-project passes for its own checkout). The weekly *Nix input update* workflow moves the pin and pushes only if all tests pass.
+The Fortran 90 sources come from [`taranarmo/flake-lake-model`](https://github.com/taranarmo/flake-lake-model), pinned in one place: the `flake-lake-model` input in `flake.lock`. `nix build` uses that input; `build.sh` downloads the same commit from GitHub (or uses `FLAKE_SRC_DIR=/path/to/src`, which the [meta-project](https://github.com/taranarmo/flake-lake-project) passes for its own checkout). The weekly *Nix input update* workflow moves the pin and pushes only if all tests pass.
 
 ### Prerequisites:
 - **LFortran 0.69.0** (via Nixpkgs or conda-forge)
@@ -170,7 +175,7 @@ make test                # node --test tests/*.test.js + Python site tests
 The engine's accuracy test compares against the IGB online FLake run `01460140`
 (`tests/fixtures/igb_01460140/`). Ice thickness is reproduced exactly; open-water temperature
 differs by ~0.14 °C median because the IGB binaries used a modified thermocline shape function
-(see `docs/IGB_BENCHMARK.md` in the meta-project).
+(see [`docs/IGB_BENCHMARK.md`](https://github.com/taranarmo/flake-lake-project/blob/master/docs/IGB_BENCHMARK.md) in the [meta-project](https://github.com/taranarmo/flake-lake-project)).
 
 ---
 
